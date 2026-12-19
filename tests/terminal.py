@@ -1,0 +1,99 @@
+"""Run against a built executable on Unix with python3 tests/terminal.py."""
+
+import fcntl
+import os
+import pty
+import select
+import signal
+import struct
+import sys
+import termios
+import time
+import unittest
+
+BINARY = sys.argv.pop(1) if len(sys.argv) > 1 else "target/debug/discord-tui"
+
+
+class TerminalTest(unittest.TestCase):
+    def start(self, *args, invalid_token=False):
+        master, slave = pty.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        self.master = master
+        self.slave = slave
+        self.saved = termios.tcgetattr(slave)
+        self.resize(120, 34)
+        self.output = b""
+        self.pid = os.fork()
+        if self.pid == 0:
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+            for file in (0, 1, 2):
+                os.dup2(slave, file)
+            os.close(master)
+            os.close(slave)
+            os.environ.pop("DISCORD_BOT_TOKEN", None)
+            if invalid_token:
+                os.environ["DISCORD_BOT_TOKEN"] = "bad synthetic value"
+            os.environ["TERM"] = "xterm-256color"
+            os.environ["XDG_CONFIG_HOME"] = "/nonexistent/discord-tui-pty"
+            os.execv(BINARY, [BINARY, *args])
+        self.addCleanup(self.stop_if_running)
+
+    def resize(self, columns, rows):
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
+
+    def stop_if_running(self):
+        if self.pid:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+
+    def wait(self, pattern):
+        deadline = time.monotonic() + 8
+        while pattern not in self.output:
+            if time.monotonic() > deadline:
+                self.fail(f"No {pattern} in terminal. Tail {self.output[-250:]!r}")
+            if select.select([self.master], [], [], 0.1)[0]:
+                chunk = os.read(self.master, 65536)
+                if b"\x1b[?u" in chunk:
+                    os.write(self.master, b"\x1b[?1;2c")
+                self.output += chunk
+
+    def finish(self, success=True):
+        self.wait(b"\x1b[?1049l")
+        _, status = os.waitpid(self.pid, 0)
+        self.pid = None
+        self.assertEqual(status == 0, success)
+        self.assertIn(b"\x1b[?25h", self.output)
+        self.assertEqual(termios.tcgetattr(self.slave), self.saved)
+
+    def test_startup_failure_restores_shell(self):
+        self.start("--no-voice", invalid_token=True)
+        self.finish(success=False)
+        self.assertNotIn(b"bad synthetic", self.output)
+
+    def test_ctrl_c_restores_shell(self):
+        self.start("--demo", "--no-voice")
+        self.wait(b"Ctrl+C")
+        self.assertFalse(termios.tcgetattr(self.slave)[3] & termios.ICANON)
+        os.write(self.master, b"\x03")
+        self.finish()
+
+    def test_termination_restores_shell(self):
+        self.start("--demo")
+        self.wait(b"Ctrl+C")
+        os.kill(self.pid, signal.SIGTERM)
+        self.finish()
+
+    def test_prompt_is_masked_and_cancellable(self):
+        self.start("--no-voice")
+        self.wait(b"token")
+        os.write(self.master, b"synthetic-example")
+        self.wait(b"*")
+        os.write(self.master, b"\x03")
+        self.finish()
+        self.assertNotIn(b"synthetic", self.output)
+
+
+if __name__ == "__main__":
+    unittest.main()
