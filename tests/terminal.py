@@ -79,6 +79,22 @@ class TerminalTest(unittest.TestCase):
         os.write(self.master, b"\x03")
         self.finish()
 
+    def test_demo_sends_and_opens_help(self):
+        self.start("--demo")
+        self.wait(b"general")
+        os.write(self.master, b"iSample\r\x1b")
+        self.wait(b"Sample")
+        os.write(self.master, b"?")
+        self.wait(b"Shortcuts")
+        os.write(self.master, b"\x03")
+        self.finish()
+
+    def test_demo_opens_a_conversation(self):
+        self.start("--demo")
+        self.wait(b"general")
+        os.write(self.master, b"\x03")
+        self.finish()
+
     def test_termination_restores_shell(self):
         self.start("--demo")
         self.wait(b"Ctrl+C")

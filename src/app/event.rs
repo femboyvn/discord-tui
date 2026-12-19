@@ -1,0 +1,86 @@
+use super::{Moderation, VoiceAction};
+use crate::models::*;
+
+pub enum Command {
+    History {
+        channel: ChannelId,
+        before: Option<MessageId>,
+        limit: u8,
+    },
+    Send {
+        channel: ChannelId,
+        draft: Draft,
+        allow_mass_mentions: bool,
+    },
+    React {
+        channel: ChannelId,
+        message: MessageId,
+        emoji: String,
+        remove: bool,
+    },
+    OpenDm(UserId),
+    ResolveDm(crate::storage::DmIds),
+    Typing(ChannelId),
+    Archives(ChannelId),
+    Moderate(Moderation),
+}
+
+pub enum Effect {
+    Discord(Command),
+    Copy(UserId),
+    Storage(crate::storage::StorageCommand),
+    Voice(VoiceAction),
+}
+
+pub enum AppEvent {
+    Authenticated(User),
+    Connected(bool),
+    GuildLoaded(Box<Guild>, Vec<Room>),
+    Catalog(Box<Guild>, Vec<Room>),
+    GuildRemoved(GuildId),
+    RoomRemoved(ChannelId),
+    Threads(GuildId, Option<Vec<ChannelId>>, Vec<Room>),
+    Members {
+        guild: GuildId,
+        members: Vec<Member>,
+        presence: Vec<(UserId, Presence)>,
+        joined: bool,
+    },
+    MemberLeft(GuildId, UserId),
+    Presence(GuildId, UserId, Presence),
+    Participant(GuildId, UserId, Option<Participant>),
+    Discovered(Room),
+    Remembered(UserId, Vec<crate::storage::DmIds>),
+    VerifiedDm(Room),
+    Fatal(&'static str),
+    Incoming(Message),
+    Updated(Message),
+    MessagePatch {
+        channel: ChannelId,
+        id: MessageId,
+        body: Option<String>,
+        attachments: Option<Vec<(String, String)>>,
+        reactions: Option<Vec<Reaction>>,
+    },
+    Reaction {
+        channel: ChannelId,
+        message: MessageId,
+        emoji: Option<String>,
+        add: Option<bool>,
+        mine: bool,
+    },
+    Deleted(ChannelId, MessageId),
+    HistoryLoaded {
+        channel: ChannelId,
+        messages: Vec<Message>,
+        more: bool,
+    },
+    HistoryFailed(ChannelId),
+    Sent(Message),
+    SendFailed(ChannelId),
+    OpenDm(Room),
+    Archived(Vec<Room>),
+    Typing(ChannelId, User),
+    Moderated(Moderation),
+    Notice(&'static str),
+}

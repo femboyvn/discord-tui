@@ -1,0 +1,276 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Instant;
+
+use chrono::{DateTime, Utc};
+pub use serenity::all::{ChannelId, GuildId, MessageId, Permissions, RoleId, UserId};
+
+#[derive(Clone)]
+pub struct User {
+    pub id: UserId,
+    pub name: String,
+    pub handle: String,
+    pub bot: bool,
+}
+
+impl User {
+    pub fn unnamed(id: UserId) -> Self {
+        Self {
+            id,
+            name: id.to_string(),
+            handle: id.to_string(),
+            bot: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Presence {
+    Online,
+    Idle,
+    Busy,
+    #[default]
+    Offline,
+}
+
+impl Presence {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Online => "Online",
+            Self::Idle => "Idle",
+            Self::Busy => "Do not disturb",
+            Self::Offline => "Offline",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Member {
+    pub user: User,
+    pub roles: Vec<RoleId>,
+    pub timeout_until: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone)]
+pub struct Role {
+    pub name: String,
+    pub position: u16,
+    pub hoist: bool,
+    pub permissions: Permissions,
+}
+
+#[derive(Clone, Copy)]
+pub struct Participant {
+    pub channel: ChannelId,
+    pub muted: bool,
+    pub deaf: bool,
+    pub server_mute: bool,
+    pub server_deaf: bool,
+    pub suppressed: bool,
+}
+
+pub struct Guild {
+    pub id: GuildId,
+    pub name: String,
+    pub owner: UserId,
+    pub roles: HashMap<RoleId, Role>,
+    pub members: HashMap<UserId, Member>,
+    pub presence: HashMap<UserId, Presence>,
+    pub voice: HashMap<UserId, Participant>,
+    pub count: u64,
+    pub roster: Vec<MemberRow>,
+}
+
+#[derive(Clone)]
+pub enum MemberRow {
+    Group(String, usize),
+    Person(UserId),
+}
+
+impl Guild {
+    pub fn presence(&self, id: UserId) -> Presence {
+        self.presence.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Materialize the sorted list only on membership, role or presence changes.
+    pub fn index_members(&mut self) {
+        use std::cmp::Reverse;
+        let mut groups = BTreeMap::new();
+        for (id, member) in &self.members {
+            let offline = self.presence(*id) == Presence::Offline;
+            let role = member
+                .roles
+                .iter()
+                .filter_map(|id| {
+                    self.roles
+                        .get(id)
+                        .filter(|role| role.hoist)
+                        .map(|role| (role.position, Reverse(*id)))
+                })
+                .max()
+                .filter(|_| !offline);
+            groups
+                .entry((offline, Reverse(role)))
+                .or_insert_with(Vec::new)
+                .push((member.user.name.to_lowercase(), *id));
+        }
+        self.roster.clear();
+        for ((offline, Reverse(role)), mut people) in groups {
+            let name = role
+                .and_then(|(_, Reverse(id))| self.roles.get(&id))
+                .map(|r| r.name.as_str())
+                .unwrap_or(if offline { "Offline" } else { "Online" });
+            people.sort_unstable();
+            self.roster
+                .push(MemberRow::Group(name.to_uppercase(), people.len()));
+            self.roster
+                .extend(people.into_iter().map(|(_, id)| MemberRow::Person(id)));
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Category,
+    Text,
+    News,
+    Forum,
+    Media,
+    Thread,
+    Voice,
+    Stage,
+    Dm,
+}
+
+impl Kind {
+    pub fn voice(self) -> bool {
+        matches!(self, Self::Voice | Self::Stage)
+    }
+
+    pub fn posts(self) -> bool {
+        matches!(self, Self::Forum | Self::Media)
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Text => "#",
+            Self::News => "!",
+            Self::Voice => "♪",
+            Self::Stage => "◉",
+            Self::Thread => "↳",
+            Self::Forum => "☷",
+            Self::Media => "▧",
+            Self::Dm => "@",
+            Self::Category => "⌄",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Room {
+    pub id: ChannelId,
+    pub guild: Option<GuildId>,
+    pub name: String,
+    pub topic: String,
+    pub kind: Kind,
+    pub position: u16,
+    pub parent: Option<ChannelId>,
+    pub permissions: Permissions,
+    pub recipient: Option<UserId>,
+    pub archived: bool,
+    pub locked: bool,
+    pub limit: u32,
+}
+
+impl Room {
+    pub fn dm(id: ChannelId, user: &User) -> Self {
+        Self {
+            id,
+            guild: None,
+            name: user.name.clone(),
+            topic: format!("@{}", user.handle),
+            kind: Kind::Dm,
+            position: 0,
+            parent: None,
+            permissions: Permissions::VIEW_CHANNEL
+                | Permissions::SEND_MESSAGES
+                | Permissions::READ_MESSAGE_HISTORY
+                | Permissions::ADD_REACTIONS,
+            recipient: Some(user.id),
+            archived: false,
+            locked: false,
+            limit: 0,
+        }
+    }
+
+    pub fn writable(&self) -> bool {
+        match self.kind {
+            Kind::Category | Kind::Forum | Kind::Media => false,
+            Kind::Thread => {
+                self.permissions
+                    .contains(Permissions::SEND_MESSAGES_IN_THREADS)
+                    && (!self.archived
+                        || !self.locked
+                        || self.permissions.contains(Permissions::MANAGE_THREADS))
+            }
+            _ => self.permissions.contains(Permissions::SEND_MESSAGES),
+        }
+    }
+
+    pub fn label(&self) -> String {
+        format!("{} {}", self.kind.icon(), self.name)
+    }
+}
+
+#[derive(Clone)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u64,
+    pub mine: bool,
+}
+
+#[derive(Clone)]
+pub struct Message {
+    pub id: MessageId,
+    pub channel: ChannelId,
+    pub author: User,
+    pub time: DateTime<Utc>,
+    pub body: String,
+    pub edited: bool,
+    pub reply: Option<String>,
+    pub attachments: Vec<(String, String)>,
+    pub reactions: Vec<Reaction>,
+}
+
+#[derive(Default, Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+    pub cursor: usize,
+    pub reply: Option<MessageId>,
+    pub edit: Option<MessageId>,
+}
+
+#[derive(Default)]
+pub struct Timeline {
+    pub messages: BTreeMap<MessageId, Message>,
+    pub deleted: HashSet<MessageId>,
+    pub loaded: bool,
+    pub loading: bool,
+    pub exhausted: bool,
+    pub unread: u32,
+    pub first_unread: Option<MessageId>,
+    pub selected: Option<MessageId>,
+    pub offset: u16,
+    pub draft: Draft,
+    pub sending: Option<Draft>,
+    pub suspended: Option<Draft>,
+    pub last_typing: Option<Instant>,
+    pub typing: HashMap<UserId, (String, Instant)>,
+}
+
+impl Timeline {
+    pub fn current(&self) -> Option<&Message> {
+        self.selected
+            .and_then(|id| self.messages.get(&id))
+            .or_else(|| self.messages.last_key_value().map(|(_, msg)| msg))
+    }
+}

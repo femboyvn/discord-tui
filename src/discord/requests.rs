@@ -1,0 +1,166 @@
+use super::{convert, messages, moderation};
+use crate::{
+    app::{AppEvent, Command},
+    models::*,
+};
+use serenity::all::{Cache, Channel, GetMessages, Http, ReactionType};
+use std::sync::Arc;
+
+#[derive(Clone)]
+pub(super) struct Rest {
+    pub http: Arc<Http>,
+    pub cache: Arc<Cache>,
+    pub bot: UserId,
+}
+
+/// No Discord error bodies cross the service boundary.
+pub(super) struct Rejected;
+impl From<serenity::Error> for Rejected {
+    fn from(_: serenity::Error) -> Self {
+        Self
+    }
+}
+pub(super) type Response<T> = Result<T, Rejected>;
+
+impl Rest {
+    pub async fn room(&self, id: ChannelId) -> Response<Room> {
+        match self.http.get_channel(id).await? {
+            Channel::Private(dm) if dm.id == id => {
+                Ok(Room::dm(dm.id, &convert::user(&dm.recipient)))
+            }
+            Channel::Guild(c) if c.id == id => self
+                .cache
+                .guild(c.guild_id)
+                .and_then(|g| convert::visible_room(&g, self.bot, &c))
+                .ok_or(Rejected),
+            _ => Err(Rejected),
+        }
+    }
+
+    pub async fn execute(&self, cmd: Command) -> Response<Option<AppEvent>> {
+        use Command::*;
+        let http = &self.http;
+        let event = match cmd {
+            History {
+                channel,
+                before,
+                limit,
+            } => {
+                let r = self.room(channel).await?;
+                if !r.permissions.read_message_history() || !(1..=100).contains(&limit) {
+                    return Err(Rejected);
+                }
+                let mut query = GetMessages::new().limit(limit);
+                if let Some(id) = before {
+                    query = query.before(id);
+                }
+                let page = channel.messages(http, query).await?;
+                AppEvent::HistoryLoaded {
+                    channel,
+                    more: page.len() == limit as usize,
+                    messages: page.iter().map(convert::message).collect(),
+                }
+            }
+            Send {
+                channel,
+                draft,
+                allow_mass_mentions,
+            } => {
+                let room = self.room(channel).await?;
+                if !room.writable()
+                    || draft.text.trim().is_empty()
+                    || draft.text.encode_utf16().count() > 2000
+                {
+                    return Err(Rejected);
+                }
+                let msg = if let Some(id) = draft.edit {
+                    let old = http.get_message(channel, id).await?;
+                    if old.author.id != self.bot || old.channel_id != channel {
+                        return Err(Rejected);
+                    }
+                    channel
+                        .edit_message(http, id, messages::edit(&draft, allow_mass_mentions))
+                        .await?
+                } else {
+                    channel
+                        .send_message(http, messages::create(channel, &draft, allow_mass_mentions))
+                        .await?
+                };
+                AppEvent::Sent(convert::message(&msg))
+            }
+            React {
+                channel,
+                message,
+                emoji,
+                remove,
+            } => {
+                let room = self.room(channel).await?;
+                let value: ReactionType = emoji.parse().map_err(|_| Rejected)?;
+                if !room.permissions.read_message_history() || room.archived {
+                    return Err(Rejected);
+                }
+                if remove {
+                    channel.delete_reaction(http, message, None, value).await?;
+                } else {
+                    if !room.permissions.add_reactions()
+                        && !http
+                            .get_message(channel, message)
+                            .await?
+                            .reactions
+                            .iter()
+                            .any(|r| r.reaction_type == value)
+                    {
+                        return Err(Rejected);
+                    }
+                    channel.create_reaction(http, message, value).await?;
+                }
+                // The Gateway will reflect the change once, including in DMs.
+                return Ok(None);
+            }
+            Typing(channel) => {
+                channel.broadcast_typing(http).await?;
+                return Ok(None);
+            }
+            ResolveDm(dm) => {
+                let r = self.room(dm.channel_id).await?;
+                if r.kind != Kind::Dm || r.recipient != Some(dm.recipient_id) {
+                    return Err(Rejected);
+                }
+                AppEvent::VerifiedDm(r)
+            }
+            OpenDm(user) => {
+                if user == self.bot {
+                    return Err(Rejected);
+                }
+                let dm = user.create_dm_channel(http).await?;
+                if dm.recipient.id != user || dm.recipient.bot {
+                    return Err(Rejected);
+                }
+                AppEvent::OpenDm(Room::dm(dm.id, &convert::user(&dm.recipient)))
+            }
+            Moderate(request) => {
+                moderation::submit(self, request).await?;
+                AppEvent::Moderated(request)
+            }
+            Archives(parent) => {
+                let room = self.room(parent).await?;
+                AppEvent::Archived(messages::archives(http, &room).await?)
+            }
+        };
+        Ok(Some(event))
+    }
+}
+
+impl Command {
+    pub fn failure(&self) -> AppEvent {
+        match self {
+            Self::Send { channel, .. } => AppEvent::SendFailed(*channel),
+            Self::History { channel, .. } => AppEvent::HistoryFailed(*channel),
+            Self::OpenDm(_) | Self::ResolveDm(_) => AppEvent::Notice("Could not open this DM"),
+            Self::Moderate(_) => AppEvent::Notice("Action failed · check permission and target"),
+            Self::Archives(_) => AppEvent::Notice("Archive unavailable"),
+            Self::React { .. } => AppEvent::Notice("Could not change reaction"),
+            Self::Typing(_) => AppEvent::Notice("Typing unavailable"),
+        }
+    }
+}

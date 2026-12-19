@@ -1,0 +1,295 @@
+use super::convert;
+use crate::{
+    app::AppEvent as Event,
+    models::{Room, User as UiUser},
+};
+use serenity::{all::*, async_trait};
+use tokio::sync::mpsc::Sender;
+
+pub(super) struct Gateway {
+    pub events: Sender<Event>,
+    pub bot: UserId,
+}
+
+impl Gateway {
+    async fn emit(&self, event: Event) {
+        let _ = self.events.send(event).await;
+    }
+
+    async fn catalog(&self, ctx: &Context, id: GuildId) {
+        let snapshot = ctx.cache.guild(id).map(|g| convert::catalog(&g, self.bot));
+        if let Some((g, rooms)) = snapshot {
+            self.emit(Event::Catalog(Box::new(g), rooms)).await;
+        }
+    }
+
+    async fn reaction(&self, r: Reaction, add: Option<bool>) {
+        self.emit(Event::Reaction {
+            channel: r.channel_id,
+            message: r.message_id,
+            emoji: Some(r.emoji.to_string()),
+            add,
+            mine: r.user_id == Some(self.bot),
+        })
+        .await;
+    }
+}
+
+#[async_trait]
+impl EventHandler for Gateway {
+    async fn ready(&self, _: Context, ready: Ready) {
+        if !ready.user.bot || ready.user.id != self.bot {
+            self.emit(Event::Fatal(
+                "Gateway did not authenticate the requested bot",
+            ))
+            .await;
+            return;
+        }
+        self.emit(Event::Connected(true)).await;
+    }
+    async fn resume(&self, _: Context, _: ResumedEvent) {
+        self.emit(Event::Connected(true)).await;
+    }
+
+    async fn shard_stage_update(&self, _: Context, event: ShardStageUpdateEvent) {
+        if event.old == ConnectionStage::Connected && event.new != ConnectionStage::Connected {
+            self.emit(Event::Connected(false)).await;
+        }
+    }
+
+    async fn guild_create(&self, ctx: Context, mut guild: Guild, _: Option<bool>) {
+        let id = guild.id;
+        if !guild.members.contains_key(&self.bot)
+            && let Ok(me) = ctx.http.get_member(id, self.bot).await
+        {
+            guild.members.insert(self.bot, me);
+        }
+        let incomplete = guild.members.len() < guild.member_count as usize;
+        let (guild, rooms) = convert::snapshot(&guild, self.bot);
+        self.emit(Event::GuildLoaded(Box::new(guild), rooms)).await;
+        if incomplete {
+            ctx.shard
+                .chunk_guild(id, None, true, ChunkGuildFilter::None, None);
+        }
+    }
+
+    async fn guild_delete(&self, _: Context, g: UnavailableGuild, _: Option<Guild>) {
+        self.emit(Event::GuildRemoved(g.id)).await;
+    }
+
+    async fn guild_update(&self, ctx: Context, _: Option<Guild>, g: PartialGuild) {
+        self.catalog(&ctx, g.id).await;
+    }
+
+    async fn guild_members_chunk(&self, _: Context, c: GuildMembersChunkEvent) {
+        let members = c.members.values().map(convert::member).collect();
+        let presence = c
+            .presences
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| (p.user.id, convert::presence(p.status)))
+            .collect();
+        self.emit(Event::Members {
+            guild: c.guild_id,
+            members,
+            presence,
+            joined: false,
+        })
+        .await;
+    }
+
+    async fn guild_member_addition(&self, _: Context, m: Member) {
+        self.emit(Event::Members {
+            guild: m.guild_id,
+            members: vec![convert::member(&m)],
+            presence: vec![],
+            joined: true,
+        })
+        .await;
+    }
+
+    async fn guild_member_update(
+        &self,
+        ctx: Context,
+        _: Option<Member>,
+        new: Option<Member>,
+        ev: GuildMemberUpdateEvent,
+    ) {
+        if ev.user.id == self.bot {
+            self.catalog(&ctx, ev.guild_id).await;
+        }
+        let member = new.as_ref().map(convert::member).or_else(|| {
+            ctx.cache
+                .guild(ev.guild_id)?
+                .members
+                .get(&ev.user.id)
+                .map(convert::member)
+        });
+        if let Some(m) = member {
+            self.emit(Event::Members {
+                guild: ev.guild_id,
+                members: vec![m],
+                presence: vec![],
+                joined: false,
+            })
+            .await;
+        }
+    }
+
+    async fn guild_member_removal(&self, _: Context, id: GuildId, u: User, _: Option<Member>) {
+        self.emit(Event::MemberLeft(id, u.id)).await;
+    }
+
+    async fn presence_update(&self, _: Context, p: Presence) {
+        if let Some(id) = p.guild_id {
+            self.emit(Event::Presence(id, p.user.id, convert::presence(p.status)))
+                .await;
+        }
+    }
+
+    async fn voice_state_update(&self, _: Context, _: Option<VoiceState>, v: VoiceState) {
+        if let Some(gid) = v.guild_id {
+            self.emit(Event::Participant(gid, v.user_id, convert::participant(&v)))
+                .await;
+        }
+    }
+
+    async fn channel_create(&self, ctx: Context, c: GuildChannel) {
+        self.catalog(&ctx, c.guild_id).await;
+    }
+    async fn category_create(&self, ctx: Context, c: GuildChannel) {
+        self.catalog(&ctx, c.guild_id).await;
+    }
+    async fn channel_update(&self, ctx: Context, _: Option<GuildChannel>, c: GuildChannel) {
+        self.catalog(&ctx, c.guild_id).await;
+    }
+    async fn channel_delete(&self, ctx: Context, c: GuildChannel, _: Option<Vec<Message>>) {
+        self.catalog(&ctx, c.guild_id).await;
+    }
+    async fn category_delete(&self, ctx: Context, c: GuildChannel) {
+        self.catalog(&ctx, c.guild_id).await;
+    }
+    async fn guild_role_create(&self, ctx: Context, r: Role) {
+        self.catalog(&ctx, r.guild_id).await;
+    }
+    async fn guild_role_update(&self, ctx: Context, _: Option<Role>, r: Role) {
+        self.catalog(&ctx, r.guild_id).await;
+    }
+    async fn guild_role_delete(&self, ctx: Context, g: GuildId, _: RoleId, _: Option<Role>) {
+        self.catalog(&ctx, g).await;
+    }
+    async fn thread_create(&self, ctx: Context, c: GuildChannel) {
+        self.catalog(&ctx, c.guild_id).await;
+    }
+    async fn thread_update(&self, ctx: Context, _: Option<GuildChannel>, c: GuildChannel) {
+        self.catalog(&ctx, c.guild_id).await;
+    }
+    async fn thread_delete(&self, _: Context, c: PartialGuildChannel, _: Option<GuildChannel>) {
+        self.emit(Event::RoomRemoved(c.id)).await;
+    }
+    async fn thread_list_sync(&self, ctx: Context, ts: ThreadListSyncEvent) {
+        let Some(rooms) = ctx.cache.guild(ts.guild_id).map(|g| {
+            ts.threads
+                .iter()
+                .filter_map(|c| convert::visible_room(&g, self.bot, c))
+                .collect()
+        }) else {
+            return;
+        };
+        self.emit(Event::Threads(ts.guild_id, ts.channel_ids, rooms))
+            .await;
+    }
+    async fn thread_members_update(&self, ctx: Context, ts: ThreadMembersUpdateEvent) {
+        if ts.removed_member_ids.contains(&self.bot) {
+            let inaccessible = ctx.cache.guild(ts.guild_id).is_none_or(|g| {
+                g.threads.iter().find(|c| c.id == ts.id).is_none_or(|c| {
+                    c.kind == ChannelType::PrivateThread
+                        && convert::visible_room(&g, self.bot, c)
+                            .is_none_or(|r| !r.permissions.manage_threads())
+                })
+            });
+            if inaccessible {
+                self.emit(Event::RoomRemoved(ts.id)).await;
+            }
+        }
+    }
+
+    async fn message(&self, _: Context, m: Message) {
+        if m.guild_id.is_none() && m.author.id != self.bot {
+            self.emit(Event::Discovered(Room::dm(
+                m.channel_id,
+                &convert::user(&m.author),
+            )))
+            .await;
+        }
+        self.emit(Event::Incoming(convert::message(&m))).await;
+    }
+
+    async fn message_update(
+        &self,
+        _: Context,
+        _: Option<Message>,
+        new: Option<Message>,
+        ev: MessageUpdateEvent,
+    ) {
+        if let Some(m) = new {
+            self.emit(Event::Updated(convert::message(&m))).await;
+        } else if ev.content.is_some() || ev.attachments.is_some() || ev.reactions.is_some() {
+            self.emit(Event::MessagePatch {
+                channel: ev.channel_id,
+                id: ev.id,
+                body: ev.content,
+                attachments: ev
+                    .attachments
+                    .map(|list| list.into_iter().map(|a| (a.filename, a.url)).collect()),
+                reactions: ev
+                    .reactions
+                    .map(|list| list.iter().map(convert::reaction).collect()),
+            })
+            .await;
+        }
+    }
+
+    async fn message_delete(&self, _: Context, ch: ChannelId, id: MessageId, _: Option<GuildId>) {
+        self.emit(Event::Deleted(ch, id)).await;
+    }
+    async fn message_delete_bulk(
+        &self,
+        _: Context,
+        ch: ChannelId,
+        ids: Vec<MessageId>,
+        _: Option<GuildId>,
+    ) {
+        for id in ids {
+            self.emit(Event::Deleted(ch, id)).await;
+        }
+    }
+    async fn reaction_add(&self, _: Context, r: Reaction) {
+        self.reaction(r, Some(true)).await;
+    }
+    async fn reaction_remove(&self, _: Context, r: Reaction) {
+        self.reaction(r, Some(false)).await;
+    }
+    async fn reaction_remove_all(&self, _: Context, channel: ChannelId, message: MessageId) {
+        self.emit(Event::Reaction {
+            channel,
+            message,
+            emoji: None,
+            add: None,
+            mine: false,
+        })
+        .await;
+    }
+    async fn reaction_remove_emoji(&self, _: Context, r: Reaction) {
+        self.reaction(r, None).await;
+    }
+    async fn typing_start(&self, ctx: Context, ev: TypingStartEvent) {
+        let user = ev
+            .member
+            .as_ref()
+            .map(|m| convert::member(m).user)
+            .or_else(|| ctx.cache.user(ev.user_id).map(|u| convert::user(&u)))
+            .unwrap_or_else(|| UiUser::unnamed(ev.user_id));
+        self.emit(Event::Typing(ev.channel_id, user)).await;
+    }
+}

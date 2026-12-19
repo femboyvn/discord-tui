@@ -1,0 +1,165 @@
+use super::Dialog;
+use crate::{config::Config, models::*};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Focus {
+    Servers,
+    Channels,
+    #[default]
+    Chat,
+    Composer,
+    Members,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NavRow {
+    NewDm,
+    Room(ChannelId),
+    Participant(UserId),
+}
+
+#[derive(Default)]
+pub struct Call {
+    pub channel: Option<ChannelId>,
+    pub connected: bool,
+    pub unmuted: bool,
+    pub deaf: bool,
+    pub transmitting: bool,
+    pub speaking: HashSet<UserId>,
+    pub latency: Option<u32>,
+    pub level: u8,
+}
+
+pub struct AppState {
+    pub config: Config,
+    pub demo: bool,
+    pub connected: bool,
+    pub me: Option<User>,
+    pub guilds: BTreeMap<GuildId, Guild>,
+    pub rooms: BTreeMap<ChannelId, Room>,
+    pub guild: Option<GuildId>,
+    pub(super) initial: Option<(GuildId, Option<ChannelId>)>,
+    pub channel: Option<ChannelId>,
+    pub chats: HashMap<ChannelId, Timeline>,
+    pub focus: Focus,
+    pub server_index: usize,
+    pub nav_index: usize,
+    pub member_index: usize,
+    pub collapsed: HashSet<ChannelId>,
+    pub(super) forgotten: HashSet<ChannelId>,
+    pub call: Call,
+    pub status: String,
+    pub dialog: Option<Dialog>,
+    pub quit: bool,
+    pub compact: bool,
+    pub last_channels: HashMap<Option<GuildId>, ChannelId>,
+}
+
+impl AppState {
+    pub fn new(config: Config) -> Self {
+        Self {
+            config,
+            demo: false,
+            connected: false,
+            me: None,
+            guilds: BTreeMap::new(),
+            rooms: BTreeMap::new(),
+            guild: None,
+            initial: None,
+            channel: None,
+            chats: HashMap::new(),
+            focus: Focus::Chat,
+            server_index: 0,
+            nav_index: 0,
+            member_index: 0,
+            collapsed: HashSet::new(),
+            forgotten: HashSet::new(),
+            call: Call::default(),
+            status: String::new(),
+            dialog: None,
+            quit: false,
+            compact: false,
+            last_channels: HashMap::new(),
+        }
+    }
+
+    pub fn server(&self) -> Option<&Guild> {
+        self.guild.and_then(|id| self.guilds.get(&id))
+    }
+
+    pub fn room(&self) -> Option<&Room> {
+        self.channel.and_then(|id| self.rooms.get(&id))
+    }
+
+    pub fn chat(&self) -> Option<&Timeline> {
+        self.channel.and_then(|id| self.chats.get(&id))
+    }
+
+    pub fn name(&self, id: UserId) -> String {
+        self.server()
+            .and_then(|g| g.members.get(&id))
+            .map(|m| &m.user)
+            .or_else(|| self.me.as_ref().filter(|m| m.id == id))
+            .map(|u| u.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    }
+
+    pub fn servers(&self) -> impl Iterator<Item = Option<GuildId>> + '_ {
+        std::iter::once(None).chain(self.guilds.keys().copied().map(Some))
+    }
+
+    pub fn nav_rows(&self) -> Vec<NavRow> {
+        let mut rows = vec![];
+        let mut children = HashMap::<Option<ChannelId>, Vec<&Room>>::new();
+        for room in self.rooms.values().filter(|r| r.guild == self.guild) {
+            let parent = room.parent.filter(|p| self.rooms.contains_key(p));
+            children.entry(parent).or_default().push(room);
+        }
+        if self.guild.is_none() {
+            rows.push(NavRow::NewDm);
+        }
+        for rooms in children.values_mut() {
+            rooms.sort_by_key(|r| {
+                (
+                    r.kind == Kind::Category,
+                    r.kind.voice(),
+                    r.archived,
+                    r.position,
+                    r.id,
+                )
+            });
+        }
+        let mut stack: Vec<_> = children
+            .remove(&None)
+            .unwrap_or_default()
+            .into_iter()
+            .rev()
+            .collect();
+        while let Some(room) = stack.pop() {
+            rows.push(NavRow::Room(room.id));
+            if room.kind.voice()
+                && let Some(guild) = self.server()
+            {
+                let mut participants: Vec<_> = guild
+                    .voice
+                    .iter()
+                    .filter(|(_, v)| v.channel == room.id)
+                    .map(|(id, _)| *id)
+                    .collect();
+                participants.sort_unstable();
+                rows.extend(participants.into_iter().map(NavRow::Participant));
+            }
+            if !self.collapsed.contains(&room.id) {
+                stack.extend(
+                    children
+                        .remove(&Some(room.id))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .rev(),
+                );
+            }
+        }
+        rows
+    }
+}

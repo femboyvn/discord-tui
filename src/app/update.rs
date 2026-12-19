@@ -1,0 +1,367 @@
+use super::*;
+
+use std::time::{Duration, Instant};
+
+impl AppState {
+    pub fn observe(&mut self, event: AppEvent) -> Vec<Effect> {
+        use AppEvent::*;
+        let mut out = vec![];
+        match event {
+            Authenticated(user) => {
+                if !user.bot {
+                    self.quit = true;
+                    return out;
+                }
+                self.me = Some(user);
+                if let Some(me) = self.dm_owner() {
+                    out.push(Effect::Storage(crate::storage::StorageCommand::Load(me)));
+                }
+            }
+            Connected(connected) => {
+                let reconnect =
+                    connected && !self.connected && self.me.is_some() && !self.guilds.is_empty();
+                self.connected = connected;
+                if connected {
+                    self.status.clear();
+                    if reconnect
+                        && let Some(channel) = self.channel
+                        && self
+                            .room()
+                            .is_some_and(|r| r.permissions.read_message_history())
+                        && let Some(chat) = self.chats.get_mut(&channel)
+                        && !chat.loading
+                    {
+                        chat.loading = true;
+                        out.push(Effect::Discord(Command::History {
+                            channel,
+                            before: None,
+                            limit: self.config.chat.history_page_size,
+                        }));
+                    }
+                } else {
+                    self.status = "Reconnecting… · drafts kept".into();
+                    self.call.transmitting = false;
+                    self.call.unmuted = false;
+                    self.call.connected = false;
+                }
+            }
+            GuildLoaded(g, rooms) => self.load_guild(*g, rooms, true, &mut out),
+            Catalog(g, rooms) => self.load_guild(*g, rooms, false, &mut out),
+            GuildRemoved(id) => self.remove_guild(id),
+            RoomRemoved(id) => self.remove_room(id),
+            Threads(gid, parents, rooms) => {
+                let ids: std::collections::HashSet<_> = rooms.iter().map(|r| r.id).collect();
+                let removed: Vec<_> = self
+                    .rooms
+                    .values()
+                    .filter(|r| {
+                        r.guild == Some(gid)
+                            && r.kind == crate::models::Kind::Thread
+                            && !r.archived
+                            && parents
+                                .as_ref()
+                                .is_none_or(|ids| r.parent.is_some_and(|p| ids.contains(&p)))
+                            && !ids.contains(&r.id)
+                    })
+                    .map(|r| r.id)
+                    .collect();
+                for id in removed {
+                    self.remove_room(id);
+                }
+                self.rooms.extend(rooms.into_iter().map(|r| (r.id, r)));
+            }
+            Members {
+                guild,
+                members,
+                presence,
+                joined,
+            } => {
+                if let Some(g) = self.guilds.get_mut(&guild) {
+                    for m in members {
+                        if g.members.insert(m.user.id, m).is_none() && joined {
+                            g.count += 1;
+                        }
+                    }
+                    g.presence.extend(presence);
+                    self.refresh_roster(guild);
+                }
+            }
+            MemberLeft(gid, id) => {
+                if let Some(g) = self.guilds.get_mut(&gid) {
+                    if g.members.remove(&id).is_some() {
+                        g.count = g.count.saturating_sub(1);
+                    }
+                    g.voice.remove(&id);
+                    g.presence.remove(&id);
+                    self.refresh_roster(gid);
+                }
+            }
+            Presence(gid, id, status) => {
+                if let Some(g) = self.guilds.get_mut(&gid)
+                    && g.presence.insert(id, status) != Some(status)
+                {
+                    self.refresh_roster(gid);
+                }
+            }
+            Participant(gid, id, voice) => {
+                if let Some(g) = self.guilds.get_mut(&gid) {
+                    if let Some(v) = voice {
+                        g.voice.insert(id, v);
+                    } else {
+                        g.voice.remove(&id);
+                    }
+                }
+            }
+            Discovered(room) => self.discover(room, &mut out),
+            Remembered(bot, entries) => self.restore_dms(bot, entries),
+            VerifiedDm(room) => self.verified(room, &mut out),
+            Fatal(reason) => {
+                self.status = reason.into();
+                self.quit = true;
+            }
+            Incoming(msg) => {
+                let id = msg.id;
+                let own = self.me.as_ref().is_some_and(|u| u.id == msg.author.id);
+                if self.rooms.contains_key(&msg.channel) {
+                    let chat = self.chats.entry(msg.channel).or_default();
+                    if !chat.deleted.contains(&id) && !chat.messages.contains_key(&id) {
+                        chat.typing.remove(&msg.author.id);
+                        if !own && (self.channel != Some(msg.channel) || chat.selected.is_some()) {
+                            if chat.unread == 0 {
+                                chat.first_unread = Some(id);
+                            }
+                            chat.unread = chat.unread.saturating_add(1);
+                        }
+                        chat.messages.insert(id, msg);
+                    }
+                }
+            }
+            MessagePatch {
+                channel,
+                id,
+                body,
+                attachments,
+                reactions,
+            } => {
+                if let Some(m) = self
+                    .chats
+                    .get_mut(&channel)
+                    .and_then(|c| c.messages.get_mut(&id))
+                {
+                    if let Some(text) = body {
+                        m.edited = true;
+                        m.body = text;
+                    }
+                    if let Some(files) = attachments {
+                        m.attachments = files;
+                    }
+                    if let Some(reactions) = reactions {
+                        m.reactions = reactions;
+                    }
+                }
+            }
+            Reaction {
+                channel,
+                message,
+                emoji,
+                add,
+                mine,
+            } => {
+                if let Some(m) = self
+                    .chats
+                    .get_mut(&channel)
+                    .and_then(|c| c.messages.get_mut(&message))
+                {
+                    match (emoji, add) {
+                        (None, _) => m.reactions.clear(),
+                        (Some(emoji), None) => m.reactions.retain(|r| r.emoji != emoji),
+                        (Some(emoji), Some(add)) => {
+                            if let Some(r) = m.reactions.iter_mut().find(|r| r.emoji == emoji) {
+                                if !mine || r.mine != add {
+                                    r.count = if add {
+                                        r.count.saturating_add(1)
+                                    } else {
+                                        r.count.saturating_sub(1)
+                                    };
+                                }
+                                if mine {
+                                    r.mine = add;
+                                }
+                                m.reactions.retain(|r| r.count != 0);
+                            } else if add {
+                                m.reactions.push(crate::models::Reaction {
+                                    emoji,
+                                    count: 1,
+                                    mine,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            Updated(msg) => {
+                if let Some(chat) = self.chats.get_mut(&msg.channel)
+                    && !chat.deleted.contains(&msg.id)
+                    && (chat.messages.contains_key(&msg.id) || chat.loading)
+                {
+                    chat.messages.insert(msg.id, msg);
+                }
+            }
+            Deleted(ch, id) => {
+                if let Some(chat) = self.chats.get_mut(&ch) {
+                    chat.deleted.insert(id);
+                    chat.messages.remove(&id);
+                    if chat.selected == Some(id) {
+                        chat.selected = chat.messages.range(..id).next_back().map(|(k, _)| *k);
+                    }
+                    if chat.draft.edit == Some(id) {
+                        chat.draft = chat.suspended.take().unwrap_or_default();
+                    }
+                    if chat.draft.reply == Some(id) {
+                        chat.draft.reply = None;
+                    }
+                }
+            }
+            HistoryLoaded {
+                channel,
+                messages,
+                more,
+            } => {
+                if let Some(chat) = self.chats.get_mut(&channel) {
+                    for msg in messages {
+                        if msg.channel == channel && !chat.deleted.contains(&msg.id) {
+                            chat.messages.entry(msg.id).or_insert(msg);
+                        }
+                    }
+                    chat.loaded = true;
+                    chat.loading = false;
+                    chat.exhausted = !more;
+                }
+            }
+            HistoryFailed(channel) => {
+                if let Some(chat) = self.chats.get_mut(&channel) {
+                    chat.loading = false;
+                }
+                self.status = "History unavailable · reopen to retry".into();
+            }
+            Sent(msg) => {
+                if let Some(chat) = self.chats.get_mut(&msg.channel) {
+                    if chat.sending.take().is_some_and(|sent| sent == chat.draft) {
+                        chat.draft = chat.suspended.take().unwrap_or_default();
+                    }
+                    if !chat.deleted.contains(&msg.id) {
+                        chat.messages.insert(msg.id, msg);
+                    }
+                    chat.selected = None;
+                }
+            }
+            SendFailed(channel) => {
+                if let Some(chat) = self.chats.get_mut(&channel) {
+                    chat.sending = None;
+                }
+                self.status = "Send failed · draft kept".into();
+            }
+            OpenDm(room) => {
+                let id = room.id;
+                self.discover(room, &mut out);
+                self.open(id, &mut out);
+            }
+            Archived(rooms) => {
+                let mut items = vec![];
+                for room in rooms {
+                    if room.guild.is_some_and(|id| self.guilds.contains_key(&id)) {
+                        items.push(Item::new(room.label(), Action::Open(room.id)));
+                        self.rooms.insert(room.id, room);
+                    }
+                }
+                if self.dialog.is_none() {
+                    self.list(
+                        "Archived threads",
+                        "Select a thread to read its history",
+                        items,
+                    );
+                }
+            }
+            Typing(ch, user) => {
+                if self.me.as_ref().is_some_and(|me| me.id != user.id)
+                    && let Some(chat) = self.chats.get_mut(&ch)
+                {
+                    chat.typing.insert(user.id, (user.name, Instant::now()));
+                }
+            }
+            Moderated(request) => {
+                self.moderated(request);
+                self.status = format!("{} · done", request.kind.label());
+            }
+            Notice(msg) => self.status = msg.into(),
+        }
+        out
+    }
+
+    fn moderated(&mut self, request: Moderation) {
+        use ModerationKind::*;
+        let target = request.target;
+        if let Delete(id) = request.kind
+            && let Some(ch) = target.channel
+        {
+            self.observe(AppEvent::Deleted(ch, id));
+            return;
+        }
+        let Some(g) = target.guild.and_then(|id| self.guilds.get_mut(&id)) else {
+            return;
+        };
+        let user = target.user;
+        match request.kind {
+            Ban | Kick => {
+                if g.members.remove(&user).is_some() {
+                    g.count = g.count.saturating_sub(1);
+                }
+                g.presence.remove(&user);
+                g.voice.remove(&user);
+                g.index_members();
+            }
+            Timeout(_) | RemoveTimeout => {
+                if let Some(member) = g.members.get_mut(&user) {
+                    member.timeout_until = match request.kind {
+                        Timeout(n) => {
+                            Some(chrono::Utc::now() + chrono::TimeDelta::seconds(i64::from(n)))
+                        }
+                        _ => None,
+                    };
+                }
+            }
+            Disconnect => {
+                g.voice.remove(&user);
+            }
+            action => {
+                if let Some(voice) = g.voice.get_mut(&user)
+                    && Some(voice.channel) == target.channel
+                {
+                    match action {
+                        Mute(on) => {
+                            voice.muted = on;
+                            voice.server_mute = on;
+                        }
+                        Deafen(on) => {
+                            voice.deaf = on;
+                            voice.server_deaf = on;
+                        }
+                        Move(ch) => voice.channel = ch,
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn tick(&mut self) -> bool {
+        let mut changed = false;
+        for chat in self.chats.values_mut() {
+            let old = chat.typing.len();
+            chat.typing
+                .retain(|_, (_, t)| t.elapsed() < Duration::from_secs(10));
+            changed |= old != chat.typing.len();
+        }
+        changed
+    }
+}

@@ -1,0 +1,145 @@
+mod common;
+use common::*;
+use crossterm::event::{KeyCode::*, MouseButton};
+use discord_tui::{app::*, mock, models::*, ui::Hit};
+
+fn msg(ch: ChannelId, id: u64, body: &str) -> Message {
+    mock::message(ch, id, User::unnamed(UserId::new(20)), body.into())
+}
+
+#[test]
+fn first_page_then_older_pages_are_deduplicated_without_stealing_focus() {
+    let mut app = mock::demo();
+    let ch = mock::GENERAL;
+    app.chats.remove(&ch);
+    let effects = app.dispatch(Action::Open(ch));
+    assert!(
+        matches!(effects.as_slice(),[Effect::Discord(Command::History{channel,before:None,limit:50})] if *channel==ch)
+    );
+    assert!(app.dispatch(Action::Open(ch)).is_empty());
+    app.observe(AppEvent::Incoming(msg(ch, 30, "new")));
+    app.observe(AppEvent::HistoryLoaded {
+        channel: ch,
+        messages: vec![msg(ch, 30, "old"), msg(ch, 20, "second")],
+        more: true,
+    });
+    assert_eq!(app.chat().unwrap().messages.len(), 2);
+    assert_eq!(app.chat().unwrap().current().unwrap().body, "new");
+    let effects = key(&mut app, PageUp);
+    assert!(
+        matches!(effects.as_slice(),[Effect::Discord(Command::History{before:Some(before),..})] if *before==MessageId::new(20))
+    );
+    assert!(key(&mut app, Up).is_empty());
+    app.dispatch(Action::Open(ChannelId::new(102)));
+    app.observe(AppEvent::Deleted(ch, MessageId::new(19)));
+    app.observe(AppEvent::HistoryLoaded {
+        channel: ch,
+        messages: vec![
+            msg(ch, 20, "overlap"),
+            msg(ch, 19, "removed"),
+            msg(ch, 18, "older"),
+        ],
+        more: false,
+    });
+    assert_eq!(app.channel, Some(ChannelId::new(102)));
+    assert_eq!(app.chats[&ch].messages.len(), 3);
+    assert!(app.chats[&ch].exhausted);
+}
+
+#[test]
+fn live_duplicates_do_not_inflate_unread_or_override_edits() {
+    let mut app = mock::demo();
+    let ch = ChannelId::new(110);
+    app.observe(AppEvent::Incoming(msg(ch, 11, "line")));
+    app.observe(AppEvent::Updated(msg(ch, 11, "edited")));
+    app.observe(AppEvent::Incoming(msg(ch, 11, "line")));
+    let timeline = &app.chats[&ch];
+    assert_eq!(timeline.unread, 1);
+    assert_eq!(timeline.current().unwrap().body, "edited");
+    app.dispatch(Action::Open(ch));
+    assert_eq!(app.chat().unwrap().unread, 0);
+    key(&mut app, Up);
+    app.observe(AppEvent::Incoming(msg(ch, 12, "later")));
+    assert_eq!(app.chat().unwrap().unread, 1);
+    key(&mut app, End);
+    assert_eq!(app.chat().unwrap().unread, 0);
+    assert_eq!(app.chat().unwrap().current().unwrap().body, "later");
+}
+
+fn complete(app: &mut AppState, commands: Vec<Effect>) {
+    for effect in commands {
+        if let Effect::Discord(cmd) = effect {
+            for event in mock::respond(app, cmd) {
+                app.observe(event);
+            }
+        }
+    }
+}
+
+#[test]
+fn demo_supports_send_edit_reaction_and_confirmed_delete() {
+    let mut app = mock::demo();
+    type_text(&mut app, "ifirst post");
+    let sent = key(&mut app, Enter);
+    assert!(key(&mut app, Enter).is_empty());
+    complete(&mut app, sent);
+    assert_eq!(app.chat().unwrap().current().unwrap().body, "first post");
+    key(&mut app, Esc);
+    key(&mut app, Char('e'));
+    type_text(&mut app, "!");
+    let edit = key(&mut app, Enter);
+    complete(&mut app, edit);
+    let last = app.chat().unwrap().current().unwrap();
+    assert_eq!(last.body, "first post!");
+    assert!(last.edited);
+    key(&mut app, Esc);
+    key(&mut app, Char('+'));
+    let emoji = key(&mut app, Enter);
+    complete(&mut app, emoji);
+    let last = app.chat().unwrap().current().unwrap();
+    assert!(last.reactions[0].mine);
+    let id = last.id;
+    key(&mut app, Delete);
+    let yes = click(&mut app, Hit::Option(0), MouseButton::Left);
+    complete(&mut app, yes);
+    assert!(!app.chat().unwrap().messages.contains_key(&id));
+}
+
+#[test]
+fn delayed_send_or_failure_does_not_erase_newer_input() {
+    let mut app = mock::demo();
+    type_text(&mut app, "ihello");
+    let sent = key(&mut app, Enter);
+    type_text(&mut app, " world");
+    complete(&mut app, sent);
+    assert_eq!(app.chat().unwrap().draft.text, "hello world");
+    assert!(!key(&mut app, Enter).is_empty());
+    app.observe(AppEvent::SendFailed(mock::GENERAL));
+    assert_eq!(app.chat().unwrap().draft.text, "hello world");
+    assert!(!key(&mut app, Enter).is_empty());
+}
+
+#[test]
+fn moderation_reaches_only_the_confirmed_user() {
+    let mut app = mock::demo();
+    let target = Target {
+        guild: app.guild,
+        user: UserId::new(3),
+        channel: None,
+    };
+    app.dispatch(Action::Ask(Moderation {
+        target,
+        kind: ModerationKind::Ban,
+    }));
+    let no = click(&mut app, Hit::Option(1), MouseButton::Left);
+    assert!(no.is_empty());
+    app.dispatch(Action::Ask(Moderation {
+        target,
+        kind: ModerationKind::Ban,
+    }));
+    let yes = key(&mut app, Char('Y'));
+    complete(&mut app, yes);
+    assert!(!app.server().unwrap().members.contains_key(&target.user));
+    assert_eq!(app.server().unwrap().members.len(), 17);
+    assert_eq!(app.chat().unwrap().messages.len(), 6);
+}
