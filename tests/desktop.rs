@@ -1,3 +1,4 @@
+mod common;
 use discord_tui::{
     app::{AppState, Focus},
     mock,
@@ -6,17 +7,7 @@ use discord_tui::{
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 
 fn render(app: &AppState, width: u16, height: u16) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
-    terminal
-        .draw(|f| {
-            ui::draw(f, app, Theme::truecolor());
-        })
-        .unwrap();
-    let buf = terminal.backend().buffer();
-    (0..height)
-        .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
-        .collect::<Vec<_>>()
-        .join("\n")
+    common::draw(app, width, height).1
 }
 
 #[test]

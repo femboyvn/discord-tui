@@ -5,6 +5,15 @@ use crate::{
 };
 
 impl AppState {
+    pub fn dm_presence(&self, recipient: UserId) -> Option<Presence> {
+        self.guilds.values().find_map(|guild| {
+            guild
+                .members
+                .contains_key(&recipient)
+                .then(|| guild.presence(recipient))
+        })
+    }
+
     pub(super) fn dm_owner(&self) -> Option<UserId> {
         self.me
             .as_ref()

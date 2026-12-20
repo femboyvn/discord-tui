@@ -72,16 +72,19 @@ impl AppState {
     pub(super) fn compose(&mut self, action: Action) -> Option<Effect> {
         let room = self.room()?;
         let channel = room.id;
-        let editing = matches!(action, Action::EditOwn)
+        let editing = matches!(action, Action::EditOwn(_))
             || self.chat().is_some_and(|c| c.draft.edit.is_some());
-        let replying =
-            matches!(action, Action::Reply) || self.chat().is_some_and(|c| c.draft.reply.is_some());
+        let replying = matches!(action, Action::Reply(_))
+            || self.chat().is_some_and(|c| c.draft.reply.is_some());
         if !room.writable() || (editing && !room.editable()) || (replying && !room.can_reply()) {
             self.status = "Read-only conversation".into();
             return None;
         }
         let chat = self.chats.entry(channel).or_default();
         match action {
+            Action::Reply(id) | Action::EditOwn(id) if !chat.messages.contains_key(&id) => {
+                self.status = "Message no longer available".into();
+            }
             Action::Input(edit) => {
                 let typed = matches!(edit, Edit::Insert(_));
                 if !chat.draft.change(edit, 2000) {
@@ -99,16 +102,15 @@ impl AppState {
                     return Some(Effect::Discord(Command::Typing(channel)));
                 }
             }
-            Action::Reply => {
-                let id = chat.current()?.id;
+            Action::Reply(id) => {
                 if let Some(saved) = chat.suspended.take() {
                     chat.draft = saved;
                 }
                 chat.draft.reply = Some(id);
                 self.focus = Focus::Composer;
             }
-            Action::EditOwn => {
-                let msg = chat.current()?;
+            Action::EditOwn(id) => {
+                let msg = chat.messages.get(&id)?;
                 if msg.author.id != self.me.as_ref()?.id {
                     self.status = "Select one of your own messages to edit".into();
                     return None;

@@ -10,6 +10,9 @@ impl Canvas<'_, '_> {
         self.view.regions.clear();
         self.hit(area, Hit::Backdrop);
         self.hit(r, Hit::Modal);
+        if area.width - w < 10 || area.height - h < 4 {
+            self.fill(area, t.rail);
+        }
         self.fill(
             region(area, r.x - area.x + 1, r.y - area.y + 1, w, h),
             t.rail,
@@ -150,7 +153,11 @@ impl Canvas<'_, '_> {
                             t.accent
                         },
                     );
-                    self.centered(rect, label, if selected { Color::White } else { t.text });
+                    if selected {
+                        self.centered(rect, &format!("› {label}"), Color::White);
+                    } else {
+                        self.centered(rect, label, t.text);
+                    }
                     self.hit(rect, Hit::Option(i));
                 }
                 self.centered(

@@ -64,7 +64,14 @@ impl Canvas<'_, '_> {
                 t.text,
             );
             start += used + 1;
-            if end > start + 6 {
+            if let Some(presence) = room.recipient.and_then(|id| app.dm_presence(id)) {
+                let (symbol, color) = t.presence(presence);
+                self.text(
+                    region(line, start, 0, end.saturating_sub(start), 1),
+                    &format!("{symbol} {}", presence.label()),
+                    color,
+                );
+            } else if end > start + 6 && !room.topic.is_empty() {
                 self.text(
                     region(line, start, 0, end - start - 1, 1),
                     &format!("│ {}", room.topic),
@@ -308,16 +315,32 @@ impl Canvas<'_, '_> {
             return;
         };
         let mut iter = chat.messages.range(..=last.id).rev().peekable();
-        let mut date = last.time;
+        // The demo uses a fixed UTC clock. Live dates and timestamps must
+        // agree about which side of local midnight a message belongs to.
+        let display_time = |message: &Message| {
+            if app.demo {
+                message.time.naive_utc()
+            } else {
+                message.time.with_timezone(&Local).naive_local()
+            }
+        };
+        let mut date = display_time(last);
         while let Some((id, msg)) = iter.next() {
             if bottom == 0 {
                 break;
             }
-            date = msg.time;
+            date = display_time(msg);
+            let day_break = iter
+                .peek()
+                .is_some_and(|(_, m)| display_time(m).date() != date.date());
+            let unread_break = chat.first_unread == Some(*id);
             let grouped = app.config.chat.group_messages
                 && msg.reply.is_none()
+                && !day_break
+                && !unread_break
                 && iter.peek().is_some_and(|(_, m)| {
-                    m.author.id == msg.author.id && (msg.time - m.time).num_seconds() < 300
+                    m.author.id == msg.author.id
+                        && (0..300).contains(&(msg.time - m.time).num_seconds())
                 });
             let content = markdown::message(msg, app, t);
             let lines = content.line_count(r.width - 9).max(1);
@@ -363,7 +386,7 @@ impl Canvas<'_, '_> {
                     } else {
                         "%H:%M"
                     };
-                    let stamp = msg.time.with_timezone(&Local).format(fmt).to_string();
+                    let stamp = date.format(fmt).to_string();
                     self.text(
                         region(block, r.width - 2 - stamp.len() as u16, y, 9, 1),
                         &stamp,
@@ -415,12 +438,9 @@ impl Canvas<'_, '_> {
             bottom -= height;
             if !grouped && bottom > 0 {
                 bottom -= 1;
-                if chat.first_unread == Some(*id) {
+                if unread_break {
                     self.centered(row(r, bottom), "────  NEW  ────", t.danger);
-                } else if iter
-                    .peek()
-                    .is_some_and(|(_, prev)| prev.time.date_naive() != date.date_naive())
-                {
+                } else if day_break {
                     self.centered(
                         row(r, bottom),
                         &date.format("──  %B %-d, %Y  ──").to_string(),

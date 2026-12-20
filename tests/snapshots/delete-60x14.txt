@@ -1,0 +1,12 @@
+
+
+    Delete Message                                    ×
+    Delete this message from Noor?
+    “Thanks, <@10>! I'll bring the slides.”
+
+    User ID 3
+    Server ID 1
+    Message ID 6
+                    Yes             › No
+
+     Y Yes    N / Esc Cancel    ← → Select    Enter OK

@@ -140,7 +140,25 @@ impl AppState {
         if self.guild.is_none() {
             rows.push(NavRow::NewDm);
         }
+        let mut participants = HashMap::<ChannelId, Vec<UserId>>::new();
+        if let Some(guild) = self.server() {
+            for (&user, voice) in &guild.voice {
+                participants.entry(voice.channel).or_default().push(user);
+            }
+        }
         for rooms in children.values_mut() {
+            if self.guild.is_none() {
+                // Discord message IDs order by creation time. Keep this
+                // ordering in memory, the DM index contains only ID pairs.
+                rooms.sort_by_cached_key(|r| {
+                    std::cmp::Reverse(
+                        self.chats
+                            .get(&r.id)
+                            .and_then(|chat| chat.messages.keys().next_back().copied()),
+                    )
+                });
+                continue;
+            }
             rooms.sort_by_key(|r| {
                 (
                     r.kind == Kind::Category,
@@ -160,16 +178,10 @@ impl AppState {
         while let Some(room) = stack.pop() {
             rows.push(NavRow::Room(room.id));
             if room.kind.voice()
-                && let Some(guild) = self.server()
+                && let Some(mut people) = participants.remove(&room.id)
             {
-                let mut participants: Vec<_> = guild
-                    .voice
-                    .iter()
-                    .filter(|(_, v)| v.channel == room.id)
-                    .map(|(id, _)| *id)
-                    .collect();
-                participants.sort_unstable();
-                rows.extend(participants.into_iter().map(NavRow::Participant));
+                people.sort_unstable();
+                rows.extend(people.into_iter().map(NavRow::Participant));
             }
             if !self.collapsed.contains(&room.id) {
                 stack.extend(

@@ -1,0 +1,27 @@
+
+  ◉     Northstar Lab   ⌄    # general │ Team updates and conversation   Search  Members
+                           ───────────────────────────────────────────────────────────────
+       ⌄ INFORMATION         (A)  Avery Chen                                       10:21
+▌ NL ●  ! announcements
+        # rules              (N)  Noor                                             10:22
+       ⌄ TEXT CHANNELS            The new welcome screen is in. I left a preview in
+  DC ●  # general                 #showcase.
+        # development   1          ✨ 3
+          ↳ release notes
+  RL    ☷ showcase          (M)  Mika                                             10:23
+          ↳ New website           I can walk everyone through the changes.
+        ▧ gallery
+  OH      ↳ Field trip       (L)  Luca                                             10:24
+        # random                  Let's meet in Lounge for a quick sound check first.
+       ⌄ VOICE CHANNELS
+        ♪ Lounge     2/10     ↳  Luca   Let's meet in Lounge for a quick sound check fir
+           ● Noor            (O)  Orbit  APP                                       10:25
+           ● Mika      [M]        The room is booked for 15:00 UTC. See you there!
+        ◉ Town Hall     0
+                             (N)  Noor                                             10:26
+                                  Thanks, @Orbit! I'll bring the slides.
+
+       ● Orbit        APP
+       Muted Audio  ⚙ F2       Message #general…                                     →
+
+ DEMO   Tab Focus   i Compose   Ctrl+K Switch                          F1 Help Ctrl+C Quit

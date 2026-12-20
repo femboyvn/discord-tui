@@ -1,0 +1,13 @@
+
+
+    Voice & Audio Settings                            ×
+   › Input device     default                          ›
+     Input volume     ━━━━━━━━━━━━━━━━━━●━━━━━━━━  70%
+     Output device    default                          ›
+     Output volume    ━━━━━━━━━━━━━━━━━━━━━━●━━━━  85%
+     Input mode       Push to Talk · F8 unavailable
+     Test microphone  Demo · simulated level
+     Auto reconnect   On
+                    Save            Back
+
+    ↑ ↓ Navigate   ← → Change   Enter Select   Esc Back

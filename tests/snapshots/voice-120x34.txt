@@ -1,0 +1,34 @@
+
+  ◉     Northstar Lab        ⌄    # general │ Team updates and conversation     Search  Members    MEMBERS — 18
+                                ─────────────────────────────────────────────────────────────────
+       ⌄ INFORMATION                                                                               ADMIN — 1
+▌ NL ●  ! announcements                                                                            ● Avery Chen
+        # rules                                                                                    APPS — 1
+       ⌄ TEXT CHANNELS                                                                             ● Orbit APP
+  DC ●  # general                                   ──  December 19, 2026  ──                      MODERATORS — 1
+        # development        1                                                                     ◐ Luca
+          ↳ release notes         (A)  Avery Chen                                         10:21    ONLINE — 7
+  RL    ☷ showcase                    Morning! Are we ready for the community demo on Friday?     ● Aria
+          ↳ New website                                                                            ◐ Ellis
+        ▧ gallery                 (N)  Noor                                               10:22    ● June
+  OH      ↳ Field trip                 The new welcome screen is in. I left a preview in           ● Mika
+        # random                       #showcase.                                                  ● Noor )))
+       ⌄ VOICE CHANNELS                 ✨ 3                                                       ⊖ Ravi
+        ♪ Lounge          3/10                                                                     ● Sasha
+           ● Noor           )))   (M)  Mika                                               10:23    OFFLINE — 8
+           ● Mika           [M]        I can walk everyone through the changes.                    ○ Caleb
+           ● Orbit          [M]                                                                    ○ Ira
+        ◉ Town Hall          0    (L)  Luca                                               10:24    ○ Jess
+                                       Let's meet in Lounge for a quick sound check first.         ○ Nina
+                                                                                                   ○ Owen
+                                   ↳  Luca   Let's meet in Lounge for a quick sound check first    ○ Ren
+                                  (O)  Orbit  APP                                         10:25    ○ Sam
+       Voice connected  GW 42ms        The room is booked for 15:00 UTC. See you there!            ○ Theo
+       Lounge              × F7
+             Hold to Talk         (N)  Noor                                               10:26
+       IN                              Thanks, @Orbit! I'll bring the slides.
+          F9  Voice & Audio
+       ● Orbit             APP
+        Muted   Audio    ⚙ F2       Message #general…                                       →
+
+ DEMO   Tab Focus   Ctrl+K Switch   i Compose   m Moderate   F8 Talk   F9 Audio                      F1 Help Ctrl+C Quit

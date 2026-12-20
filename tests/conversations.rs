@@ -176,3 +176,67 @@ fn stale_dm_response_does_not_open_over_another_conversation() {
     assert_eq!(app.channel, Some(ChannelId::new(102)));
     assert!(app.rooms.values().any(|r| r.recipient == Some(id)));
 }
+
+#[test]
+fn context_menu_actions_stay_with_original_message_across_live_updates() {
+    for label in ["Reply", "React", "Edit Message"] {
+        let mut app = mock::demo();
+        let original = mock::message(
+            mock::GENERAL,
+            31,
+            app.me.clone().unwrap(),
+            "original".into(),
+        );
+        app.observe(AppEvent::Incoming(original));
+        key(&mut app, Char('m'));
+        let Some(Dialog::List { items, .. }) = &app.dialog else {
+            panic!("no menu")
+        };
+        let index = items.iter().position(|i| i.label == label).unwrap();
+        app.observe(AppEvent::Incoming(msg(mock::GENERAL, 32, "newer")));
+        app.dispatch(Action::Choose(index));
+        let expected = MessageId::new(31);
+        let draft = &app.chat().unwrap().draft;
+        match label {
+            "Reply" => assert_eq!(draft.reply, Some(expected)),
+            "React" => assert!(
+                matches!(app.dialog, Some(Dialog::List{filter:Some((Query::React(id),_)),..}) if id==expected)
+            ),
+            _ => assert_eq!(draft.edit, Some(expected)),
+        }
+    }
+}
+
+#[test]
+fn deleting_a_menu_target_never_redirects_to_another_message() {
+    let mut app = mock::demo();
+    key(&mut app, Char('m'));
+    let Some(Dialog::List { items, .. }) = &app.dialog else {
+        panic!("no menu")
+    };
+    let index = items.iter().position(|i| i.label == "Reply").unwrap();
+    app.observe(AppEvent::Deleted(mock::GENERAL, MessageId::new(6)));
+    app.dispatch(Action::Choose(index));
+    assert!(app.chat().unwrap().draft.reply.is_none());
+}
+
+#[test]
+fn home_shows_shared_presence_and_places_recent_direct_messages_first() {
+    let mut app = mock::demo();
+    let latest = ChannelId::new(905);
+    app.observe(AppEvent::Incoming(msg(latest, 21, "hello")));
+    app.dispatch(Action::Server(None));
+    assert_eq!(app.channel, Some(latest));
+    let text = draw(&app, 100, 22).1;
+    assert!(
+        text.contains("◐ Ellis") && text.contains("◐ Idle"),
+        "{text}"
+    );
+    assert!(text.contains("● Avery Chen"), "{text}");
+    app.observe(AppEvent::Presence(
+        GuildId::new(1),
+        UserId::new(5),
+        Presence::Busy,
+    ));
+    assert!(draw(&app, 100, 22).1.contains("⊖ Do not disturb"));
+}

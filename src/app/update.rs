@@ -1,9 +1,31 @@
 use super::*;
 
-use std::time::{Duration, Instant};
+use crate::models::{GuildId, Presence as Status};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 impl AppState {
     pub fn observe(&mut self, event: AppEvent) -> Vec<Effect> {
+        self.observe_batch([event])
+    }
+
+    /// Preserve Gateway order but sort each affected member list just once
+    /// before the next frame, even during a burst of presences or chunks.
+    pub fn observe_batch(&mut self, events: impl IntoIterator<Item = AppEvent>) -> Vec<Effect> {
+        let mut changed = HashSet::new();
+        let mut effects = vec![];
+        for event in events {
+            effects.extend(self.apply(event, &mut changed));
+        }
+        for guild in changed {
+            self.refresh_roster(guild);
+        }
+        effects
+    }
+
+    fn apply(&mut self, event: AppEvent, changed: &mut HashSet<GuildId>) -> Vec<Effect> {
         use AppEvent::*;
         let mut out = vec![];
         match event {
@@ -46,8 +68,8 @@ impl AppState {
                     }
                 }
             }
-            GuildLoaded(g, rooms) => self.load_guild(*g, rooms, true, &mut out),
-            Catalog(g, rooms) => self.load_guild(*g, rooms, false, &mut out),
+            GuildLoaded(g, rooms) => self.load_guild(*g, rooms, true, changed, &mut out),
+            Catalog(g, rooms) => self.load_guild(*g, rooms, false, changed, &mut out),
             GuildRemoved(id) => self.remove_guild(id),
             RoomRemoved(id) => self.remove_room(id),
             ThreadChanged(room) => {
@@ -100,24 +122,27 @@ impl AppState {
                         }
                     }
                     g.presence.extend(presence);
-                    self.refresh_roster(guild);
+                    changed.insert(guild);
                 }
             }
             MemberLeft(gid, id) => {
                 if let Some(g) = self.guilds.get_mut(&gid) {
                     if g.members.remove(&id).is_some() {
                         g.count = g.count.saturating_sub(1);
+                        changed.insert(gid);
                     }
                     g.voice.remove(&id);
                     g.presence.remove(&id);
-                    self.refresh_roster(gid);
                 }
             }
             Presence(gid, id, status) => {
-                if let Some(g) = self.guilds.get_mut(&gid)
-                    && g.presence.insert(id, status) != Some(status)
-                {
-                    self.refresh_roster(gid);
+                if let Some(g) = self.guilds.get_mut(&gid) {
+                    let previous = g.presence.insert(id, status).unwrap_or_default();
+                    if (previous == Status::Offline) != (status == Status::Offline)
+                        && g.members.contains_key(&id)
+                    {
+                        changed.insert(gid);
+                    }
                 }
             }
             Participant(gid, id, voice) => {
@@ -340,7 +365,7 @@ impl AppState {
                 }
             }
             Moderated(request) => {
-                self.moderated(request);
+                self.moderated(request, changed);
                 self.status = format!("{} · done", request.kind.label());
             }
             Notice(msg) => self.status = msg.into(),
@@ -360,7 +385,7 @@ impl AppState {
         out
     }
 
-    fn moderated(&mut self, request: Moderation) {
+    fn moderated(&mut self, request: Moderation, changed: &mut HashSet<GuildId>) {
         use ModerationKind::*;
         let target = request.target;
         if let Delete(id) = request.kind
@@ -380,7 +405,7 @@ impl AppState {
                 }
                 g.presence.remove(&user);
                 g.voice.remove(&user);
-                g.index_members();
+                changed.insert(g.id);
             }
             Timeout(_) | RemoveTimeout => {
                 if let Some(member) = g.members.get_mut(&user) {

@@ -190,9 +190,14 @@ impl AppState {
             Action::Switch => self.filter(Query::Switch, Draft::default()),
             Action::Search => self.filter(Query::Search, Draft::default()),
             Action::NewDm => self.filter(Query::Dm, Draft::default()),
-            Action::React => {
-                if let Some(msg) = self.chat().and_then(Timeline::current) {
-                    self.filter(Query::React(msg.id), Draft::default());
+            Action::React(id) => {
+                if self
+                    .chat()
+                    .is_some_and(|chat| chat.messages.contains_key(&id))
+                {
+                    self.filter(Query::React(id), Draft::default());
+                } else {
+                    self.status = "Message no longer available".into();
                 }
             }
             Action::Input(edit) => {
@@ -431,17 +436,18 @@ impl AppState {
                 kind: Mod::Delete(m.id),
             };
             items.push(
-                Item::new("Reply", Action::Reply).when(self.room().is_some_and(Room::can_reply)),
+                Item::new("Reply", Action::Reply(m.id))
+                    .when(self.room().is_some_and(Room::can_reply)),
             );
             items.push(
-                Item::new("React", Action::React).when(
+                Item::new("React", Action::React(m.id)).when(
                     self.room()
                         .is_some_and(|r| r.can_react(!m.reactions.is_empty())),
                 ),
             );
             if self.me.as_ref().is_some_and(|me| me.id == user) {
                 items.push(
-                    Item::new("Edit Message", Action::EditOwn)
+                    Item::new("Edit Message", Action::EditOwn(m.id))
                         .when(self.room().is_some_and(Room::editable)),
                 );
             }

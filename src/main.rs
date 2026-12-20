@@ -111,6 +111,7 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
     let mut redraw = true;
     let mut view = ui::View::default();
     let mut last_size = ratatui::layout::Size::default();
+    let mut batch = Vec::with_capacity(128);
     while !app.quit {
         while let Some(effect) = out.pop_front() {
             match effect {
@@ -160,12 +161,17 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
         }
         tokio::select! {
             event=terminal.next()=>{
-                out.extend(input::handle(&mut app,&view,event?));
-                redraw=true;
+                use crossterm::event::{Event, MouseEvent, MouseEventKind};
+                let event = event?;
+                redraw = !matches!(event, Event::Mouse(MouseEvent {kind: MouseEventKind::Moved, ..}));
+                out.extend(input::handle(&mut app,&view,event));
             }
-            Some(event)=incoming.recv()=>{
-                if let AppEvent::Fatal(reason)=event {anyhow::bail!(reason);}
-                out.extend(app.observe(event));
+            count=incoming.recv_many(&mut batch, 128)=>{
+                if count == 0 {break;}
+                for event in &batch {
+                    if let AppEvent::Fatal(reason) = event {anyhow::bail!(*reason);}
+                }
+                out.extend(app.observe_batch(batch.drain(..)));
                 redraw=true;
             }
             _=tick.tick()=>{

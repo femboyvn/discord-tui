@@ -151,6 +151,10 @@ pub fn draw(f: &mut Frame<'_>, app: &AppState, theme: Theme) -> View {
     };
     canvas.chat(l.chat, app, l.compact);
     if l.overlay {
+        canvas
+            .frame
+            .buffer_mut()
+            .set_style(l.chat, Style::new().fg(theme.muted).bg(theme.rail));
         canvas.hit(l.chat, Hit::Backdrop);
     }
     canvas.servers(l.rail, app);

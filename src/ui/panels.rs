@@ -91,7 +91,7 @@ impl Canvas<'_, '_> {
             self.hit(line, Hit::Nav(nav));
             match nav {
                 NavRow::NewDm => {
-                    self.bold(inset(line, 2), "+  Open direct message", t.link);
+                    self.bold(inset(line, 2), "+  New message", t.link);
                 }
                 NavRow::Participant(id) => {
                     let v = app.server().and_then(|g| g.voice.get(&id));
@@ -154,11 +154,21 @@ impl Canvas<'_, '_> {
                         } else {
                             t.muted
                         };
-                        self.text(
-                            region(line, prefix, 0, end.saturating_sub(prefix), 1),
-                            &room.label(),
-                            fg,
-                        );
+                        if let Some(presence) = room.recipient.and_then(|id| app.dm_presence(id)) {
+                            let (symbol, color) = t.presence(presence);
+                            self.text(region(line, prefix, 0, 1, 1), symbol, color);
+                            self.text(
+                                region(line, prefix + 2, 0, end.saturating_sub(prefix + 2), 1),
+                                &room.name,
+                                fg,
+                            );
+                        } else {
+                            self.text(
+                                region(line, prefix, 0, end.saturating_sub(prefix), 1),
+                                &room.label(),
+                                fg,
+                            );
+                        }
                         self.bold(
                             region(line, end, 0, r.width - end, 1),
                             &badge,
@@ -377,12 +387,16 @@ impl Canvas<'_, '_> {
         );
         let hint = if !app.status.is_empty() {
             &app.status
+        } else if app.focus == Focus::Composer && r.width < 68 {
+            "Enter Send   Ctrl+J New line"
         } else if app.focus == Focus::Composer {
             "Enter Send   Ctrl+J New line   Esc Back"
         } else if r.width >= 110 {
             "Tab Focus   Ctrl+K Switch   i Compose   m Moderate   F8 Talk   F9 Audio"
-        } else {
+        } else if r.width >= 66 {
             "Tab Focus   i Compose   Ctrl+K Switch"
+        } else {
+            "Tab Focus   i Type   Ctrl+K Find"
         };
         self.text(
             region(r, 8, 0, r.width - 28, 1),

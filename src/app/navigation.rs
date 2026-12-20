@@ -180,7 +180,11 @@ impl AppState {
                 });
             }
             Action::Input(_) if self.dialog.is_some() => return self.dialog_action(action),
-            Action::Compose | Action::Input(_) | Action::Send | Action::Reply | Action::EditOwn => {
+            Action::Compose
+            | Action::Input(_)
+            | Action::Send
+            | Action::Reply(_)
+            | Action::EditOwn(_) => {
                 effects.extend(self.compose(action));
             }
             Action::Copy(id) => effects.push(Effect::Copy(id)),

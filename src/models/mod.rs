@@ -50,7 +50,7 @@ pub struct Member {
     pub timeout_until: Option<DateTime<Utc>>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Role {
     pub name: String,
     pub position: u16,
@@ -97,17 +97,20 @@ impl Guild {
         let mut groups = BTreeMap::new();
         for (id, member) in &self.members {
             let offline = self.presence(*id) == Presence::Offline;
-            let role = member
-                .roles
-                .iter()
-                .filter_map(|id| {
-                    self.roles
-                        .get(id)
-                        .filter(|role| role.hoist)
-                        .map(|role| (role.position, Reverse(*id)))
-                })
-                .max()
-                .filter(|_| !offline);
+            let role = if offline {
+                None
+            } else {
+                member
+                    .roles
+                    .iter()
+                    .filter_map(|id| {
+                        self.roles
+                            .get(id)
+                            .filter(|role| role.hoist)
+                            .map(|role| (role.position, Reverse(*id)))
+                    })
+                    .max()
+            };
             groups
                 .entry((offline, Reverse(role)))
                 .or_insert_with(Vec::new)

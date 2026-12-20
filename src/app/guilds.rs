@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 impl AppState {
     pub fn start_at(&mut self, guild: Option<GuildId>, channel: Option<ChannelId>) -> Vec<Effect> {
@@ -45,20 +45,45 @@ impl AppState {
         mut guild: Guild,
         rooms: Vec<Room>,
         replace_members: bool,
+        changed: &mut HashSet<GuildId>,
         out: &mut Vec<Effect>,
     ) {
         let gid = guild.id;
         let new = !self.guilds.contains_key(&gid);
-        if !replace_members && let Some(previous) = self.guilds.remove(&gid) {
-            guild.members.extend(
-                previous
-                    .members
-                    .into_iter()
-                    .filter(|(id, _)| !self.me.as_ref().is_some_and(|u| &u.id == id)),
-            );
+        let selected = (self.guild == Some(gid))
+            .then(|| self.member_selected())
+            .flatten();
+        if replace_members {
+            // The Gateway snapshot already includes an index.
+            changed.remove(&gid);
+        } else if let Some(previous) = self.guilds.remove(&gid) {
+            // Catalog updates contain only the current bot's membership.
+            // A channel rename shouldn't clone or sort the entire server.
+            let mut members = previous.members;
+            if let Some(me) = &self.me {
+                let before = members.remove(&me.id);
+                let key = |m: &Member| (m.user.name.clone(), m.roles.clone());
+                if before.as_ref().map(key) != guild.members.get(&me.id).map(key) {
+                    changed.insert(gid);
+                }
+            }
+            if guild.roles != previous.roles {
+                changed.insert(gid);
+            }
+            members.extend(guild.members);
+            guild.members = members;
             guild.voice = previous.voice;
             guild.presence = previous.presence;
-            guild.index_members();
+            guild.roster = previous.roster;
+        } else {
+            changed.insert(gid);
+        }
+        if replace_members && let Some(id) = selected {
+            self.member_index = guild
+                .roster
+                .iter()
+                .position(|row| matches!(row, MemberRow::Person(who) if *who == id))
+                .unwrap_or(1);
         }
         self.guilds.insert(gid, guild);
         let mut fresh: HashMap<_, _> = rooms

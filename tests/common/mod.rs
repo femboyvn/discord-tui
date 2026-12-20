@@ -8,6 +8,7 @@ use discord_tui::{
     ui::{self, Hit, Theme, View},
 };
 use ratatui::{Terminal, backend::TestBackend};
+use unicode_width::UnicodeWidthStr;
 
 pub fn keyboard(app: &mut AppState, code: KeyCode, mods: KeyModifiers) -> Vec<Effect> {
     input::handle(app, &View::default(), Event::Key(KeyEvent::new(code, mods)))
@@ -33,7 +34,16 @@ pub fn draw(app: &AppState, w: u16, h: u16) -> (View, String) {
         .unwrap();
     let buf = terminal.backend().buffer();
     let text = (0..h)
-        .map(|y| (0..w).map(|x| buf[(x, y)].symbol()).collect::<String>())
+        .map(|y| {
+            let mut line = String::new();
+            let mut x = 0;
+            while x < w {
+                let symbol = buf[(x, y)].symbol();
+                line.push_str(symbol);
+                x += symbol.width().max(1) as u16;
+            }
+            line
+        })
         .collect::<Vec<_>>()
         .join("\n");
     (v, text)
