@@ -297,6 +297,9 @@ pub struct Timeline {
     pub deleted: HashSet<MessageId>,
     pub loaded: bool,
     pub loading: bool,
+    /// Pagination follows the REST cursor, even across a gap in the cache.
+    pub(crate) before: Option<MessageId>,
+    pub(crate) visited: bool,
     // The last page as it stood before a refresh. Gateway updates remove
     // their IDs so a delayed REST response cannot overwrite them.
     refreshing: Option<HashSet<MessageId>>,
@@ -313,6 +316,33 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    pub(crate) fn incoming(&mut self, msg: Message, unread: bool, limit: u8) {
+        let id = msg.id;
+        if self.deleted.contains(&id) || self.messages.contains_key(&id) {
+            return;
+        }
+        // A busy server should not retain every message body in channels
+        // never opened. Keep enough for the initial view, plus unread counts.
+        if !self.visited && !self.loaded && self.messages.len() >= usize::from(limit) {
+            if self
+                .messages
+                .first_key_value()
+                .is_some_and(|(&first, _)| id < first)
+            {
+                return;
+            }
+            self.messages.pop_first();
+        }
+        self.typing.remove(&msg.author.id);
+        if unread {
+            if self.unread == 0 {
+                self.first_unread = Some(id);
+            }
+            self.unread = self.unread.saturating_add(1);
+        }
+        self.messages.insert(id, msg);
+    }
+
     pub(crate) fn begin_recent(&mut self, limit: u8) {
         self.loading = true;
         self.refreshing = Some(
@@ -336,10 +366,13 @@ impl Timeline {
         let mut refresh = self.refreshing.take();
         let mut oldest = None;
         for msg in page {
-            if msg.channel != channel || self.deleted.contains(&msg.id) {
+            if msg.channel != channel {
                 continue;
             }
             oldest = Some(oldest.map_or(msg.id, |id: MessageId| id.min(msg.id)));
+            if self.deleted.contains(&msg.id) {
+                continue;
+            }
             if refresh
                 .as_mut()
                 .is_some_and(|pending| pending.remove(&msg.id))
@@ -360,7 +393,8 @@ impl Timeline {
         }
         self.loaded = true;
         self.loading = false;
-        self.exhausted = !more;
+        self.before = oldest;
+        self.exhausted = !more || oldest.is_none();
     }
 
     pub(crate) fn fail_page(&mut self) {
@@ -401,6 +435,7 @@ impl Timeline {
         draft.reply = None;
         *self = Timeline {
             draft,
+            visited: self.visited,
             ..Timeline::default()
         };
     }

@@ -188,7 +188,6 @@ impl AppState {
                 self.quit = true;
             }
             Incoming(msg) => {
-                let id = msg.id;
                 let own = self.me.as_ref().is_some_and(|u| u.id == msg.author.id);
                 if self
                     .rooms
@@ -196,16 +195,9 @@ impl AppState {
                     .is_some_and(|r| r.chat_access())
                 {
                     let chat = self.chats.entry(msg.channel).or_default();
-                    if !chat.deleted.contains(&id) && !chat.messages.contains_key(&id) {
-                        chat.typing.remove(&msg.author.id);
-                        if !own && (self.channel != Some(msg.channel) || chat.selected.is_some()) {
-                            if chat.unread == 0 {
-                                chat.first_unread = Some(id);
-                            }
-                            chat.unread = chat.unread.saturating_add(1);
-                        }
-                        chat.messages.insert(id, msg);
-                    }
+                    let unread =
+                        !own && (self.channel != Some(msg.channel) || chat.selected.is_some());
+                    chat.incoming(msg, unread, self.config.chat.history_page_size);
                 }
             }
             MessagePatch {

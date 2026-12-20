@@ -317,6 +317,7 @@ impl AppState {
             .unwrap_or(0);
         self.focus = Focus::Chat;
         let chat = self.chats.entry(id).or_default();
+        chat.visited = true;
         chat.unread = 0;
         self.load_current_history(out);
     }
@@ -410,8 +411,9 @@ impl AppState {
                     && self.rooms.get(&channel).is_some_and(Room::history)
                     && !chat.loading
                     && !chat.exhausted
-                    && chat.messages.range(..chosen).take(6).count() < 6
-                    && let Some((&oldest, _)) = chat.messages.first_key_value()
+                    && let Some(oldest) =
+                        chat.before.or_else(|| chat.messages.keys().next().copied())
+                    && (chosen <= oldest || chat.messages.range(oldest..chosen).take(6).count() < 6)
                 {
                     chat.loading = true;
                     out.push(Effect::Discord(Command::History {

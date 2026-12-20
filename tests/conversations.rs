@@ -240,3 +240,60 @@ fn home_shows_shared_presence_and_places_recent_direct_messages_first() {
     ));
     assert!(draw(&app, 100, 22).1.contains("⊖ Do not disturb"));
 }
+
+#[test]
+fn an_unvisited_channel_keeps_one_page_but_counts_the_entire_burst() {
+    let mut app = mock::demo();
+    let channel = ChannelId::new(110);
+    app.chats.remove(&channel);
+    let burst = (101..=2_100).map(|id| AppEvent::Incoming(msg(channel, id, "incoming")));
+    app.observe_batch(burst);
+    let chat = &app.chats[&channel];
+    assert_eq!(chat.unread, 2_000);
+    assert_eq!(chat.messages.len(), 50);
+    app.observe(AppEvent::Incoming(msg(channel, 102, "replayed")));
+    assert_eq!(app.chats[&channel].unread, 2_000);
+    let history = app.dispatch(Action::Open(channel));
+    assert!(matches!(
+        &history[..],
+        [Effect::Discord(Command::History {
+            before: None,
+            limit: 50,
+            ..
+        })]
+    ));
+    assert_eq!(
+        app.chat().unwrap().current().unwrap().id,
+        MessageId::new(2_100)
+    );
+}
+
+#[test]
+fn a_missed_page_after_reconnect_is_fetched_before_the_oldest_cached_message() {
+    let mut app = mock::demo();
+    let ch = mock::GENERAL;
+    app.observe(AppEvent::Connected(false));
+    app.observe(AppEvent::Connected(true));
+    app.observe(AppEvent::HistoryLoaded {
+        channel: ch,
+        messages: (100..150).map(|id| msg(ch, id, "missed")).collect(),
+        more: true,
+    });
+    let effects = app.dispatch(Action::Step(-46));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Discord(Command::History{before:Some(id),..})] if *id==MessageId::new(100))
+    );
+    app.observe(AppEvent::HistoryLoaded {
+        channel: ch,
+        messages: (50..100).map(|id| msg(ch, id, "older")).collect(),
+        more: true,
+    });
+    assert_eq!(
+        app.chat().unwrap().current().unwrap().id,
+        MessageId::new(103)
+    );
+    let effects = app.dispatch(Action::Step(-51));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Discord(Command::History{before:Some(id),..})] if *id==MessageId::new(50))
+    );
+}
