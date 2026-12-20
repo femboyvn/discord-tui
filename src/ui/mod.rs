@@ -47,6 +47,7 @@ pub enum Hit {
     Panel(Focus),
     Server(Option<GuildId>),
     Nav(NavRow),
+    Post(ChannelId),
     Member(UserId),
     Message(MessageId),
     Reaction(MessageId, String),

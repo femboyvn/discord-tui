@@ -26,7 +26,7 @@ impl Item {
             enabled: true,
         }
     }
-    fn when(mut self, ok: bool) -> Self {
+    pub(super) fn when(mut self, ok: bool) -> Self {
         self.enabled = ok;
         self
     }
@@ -42,6 +42,7 @@ impl AsRef<str> for Item {
 pub enum Query {
     Switch,
     Search,
+    Posts,
     Dm,
     React(MessageId),
 }
@@ -141,16 +142,14 @@ impl AppState {
                 }
             }
             Action::Help => self.help(),
-            Action::Settings => self.list(
-                "Settings",
-                "Current session",
-                vec![
-                    Item::new("Voice & Audio", Action::Voice(VoiceAction::Settings)),
-                    Item::new("Toggle channel sidebar", Action::ToggleChannels),
-                    Item::new("Toggle member sidebar", Action::ToggleMembers),
-                    Item::new("Keyboard shortcuts", Action::Help),
-                ],
-            ),
+            Action::Settings => self.preferences(None),
+            Action::TogglePreference(setting) => self.preferences(Some(setting)),
+            Action::SavePreferences => {
+                if self.demo {
+                    self.status = "Demo settings applied for this session".into();
+                }
+                return self.save_config();
+            }
             Action::Profile(id) => self.profile(id),
             Action::Context => self.context_menu(),
             Action::Timeout(target) => self.list(
@@ -188,7 +187,14 @@ impl AppState {
                 }
             }
             Action::Switch => self.filter(Query::Switch, Draft::default()),
-            Action::Search => self.filter(Query::Search, Draft::default()),
+            Action::Search => {
+                let query = if self.room().is_some_and(|r| r.kind.posts()) {
+                    Query::Posts
+                } else {
+                    Query::Search
+                };
+                self.filter(query, Draft::default());
+            }
             Action::NewDm => self.filter(Query::Dm, Draft::default()),
             Action::React(id) => {
                 if self
@@ -277,6 +283,14 @@ impl AppState {
                 items.push(Item::new("Home    Direct Messages", Action::Server(None)));
                 "Quick switch"
             }
+            Query::Posts => {
+                items.extend(
+                    self.posts()
+                        .into_iter()
+                        .map(|r| Item::new(r.label(), Action::Open(r.id))),
+                );
+                "Find a post"
+            }
             Query::Search => {
                 if let Some(chat) = self.chat() {
                     let needle = s.to_lowercase();
@@ -330,7 +344,7 @@ impl AppState {
                 "React · select or paste an emoji"
             }
         };
-        if !s.is_empty() && matches!(query, Query::Switch | Query::Dm) {
+        if !s.is_empty() && matches!(query, Query::Switch | Query::Dm | Query::Posts) {
             let pattern = Pattern::parse(s, CaseMatching::Ignore, Normalization::Smart);
             items = pattern
                 .match_list(items, &mut Matcher::new(nucleo_matcher::Config::DEFAULT))

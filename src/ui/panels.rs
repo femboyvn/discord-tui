@@ -204,6 +204,16 @@ impl Canvas<'_, '_> {
             " APP ",
             Style::new().bg(t.accent).fg(Color::White),
         );
+        if !app.voice_enabled() {
+            self.button(
+                inset(row(user, 1), 1),
+                "F2  Settings",
+                t.text,
+                t.rail,
+                Control::Settings,
+            );
+            return;
+        }
         let w = (r.width - 2) / 3;
         for (i, (label, c, control)) in [
             (
@@ -391,6 +401,10 @@ impl Canvas<'_, '_> {
             "Enter Send   Ctrl+J New line"
         } else if app.focus == Focus::Composer {
             "Enter Send   Ctrl+J New line   Esc Back"
+        } else if app.room().is_some_and(|room| room.kind.posts()) {
+            "↑ ↓ Browse   Ctrl+F Find post"
+        } else if r.width >= 110 && !app.voice_enabled() {
+            "Tab Focus   Ctrl+K Switch   i Compose   m Moderate   F2 Settings"
         } else if r.width >= 110 {
             "Tab Focus   Ctrl+K Switch   i Compose   m Moderate   F8 Talk   F9 Audio"
         } else if r.width >= 66 {

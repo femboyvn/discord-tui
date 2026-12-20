@@ -150,7 +150,7 @@ pub fn demo() -> AppState {
                 limit: if n == 8 { 10 } else { 0 },
             };
             app.rooms.insert(room.id, room);
-            if kind != Kind::Category {
+            if kind != Kind::Category && !kind.posts() {
                 let chat = app.chats.entry(cid(n)).or_default();
                 chat.loaded = true;
                 chat.exhausted = true;

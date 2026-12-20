@@ -122,7 +122,7 @@ impl AppState {
     }
 
     pub(super) fn voice(&mut self, action: VoiceAction) -> Vec<Effect> {
-        if !self.config.voice.enabled || self.voice_disabled {
+        if !self.voice_enabled() {
             self.status = "Voice disabled".into();
             return vec![];
         }

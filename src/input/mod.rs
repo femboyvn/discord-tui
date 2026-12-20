@@ -207,6 +207,7 @@ fn mouse(app: &AppState, view: &View, m: MouseEvent) -> Option<Action> {
         }),
         _ if right => None,
         Hit::Server(id) => Some(Action::Server(*id)),
+        Hit::Post(id) => Some(Action::Open(*id)),
         Hit::Nav(NavRow::NewDm) => Some(Action::NewDm),
         Hit::Nav(NavRow::Room(id)) => app.nav_action(*id),
         Hit::Panel(focus) => Some(Action::Focus(*focus)),

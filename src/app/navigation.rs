@@ -11,7 +11,9 @@ impl AppState {
         let room = self.rooms.get(&id)?;
         Some(match room.kind {
             Kind::Category => Action::Category(id),
-            Kind::Voice | Kind::Stage => Action::Voice(VoiceAction::Join(id)),
+            Kind::Voice | Kind::Stage if self.voice_enabled() => {
+                Action::Voice(VoiceAction::Join(id))
+            }
             _ => Action::Open(id),
         })
     }
@@ -215,6 +217,8 @@ impl AppState {
             }
             Action::Archives(id) => {
                 if let Some(room) = self.rooms.get(&id)
+                    && room.permissions.view_channel()
+                    && room.permissions.read_message_history()
                     && matches!(
                         room.kind,
                         Kind::Text | Kind::News | Kind::Forum | Kind::Media
@@ -300,6 +304,7 @@ impl AppState {
         }
         self.guild = guild;
         self.channel = Some(id);
+        self.selected_post = None;
         self.last_channels.insert(guild, id);
         let parent = room.parent;
         if let Some(parent) = parent {
@@ -347,6 +352,12 @@ impl AppState {
                 NavRow::Participant(id) => Some(Action::Profile(id)),
             },
             Focus::Members => self.member_selected().map(Action::Profile),
+            Focus::Chat if self.room().is_some_and(|r| r.kind.posts()) => {
+                let posts = self.posts();
+                posts
+                    .get(self.post_index(&posts))
+                    .map(|r| Action::Open(r.id))
+            }
             Focus::Chat => Some(Action::Compose),
             Focus::Composer => Some(Action::Send),
         }
@@ -378,6 +389,12 @@ impl AppState {
                 self.member_index = index;
             }
             Focus::Composer | Focus::Chat => {
+                if self.room().is_some_and(|r| r.kind.posts()) {
+                    let posts = self.posts();
+                    let next = step(self.post_index(&posts), n, posts.len());
+                    self.selected_post = posts.get(next).map(|r| r.id);
+                    return;
+                }
                 let Some(channel) = self.channel else {
                     return;
                 };

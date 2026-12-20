@@ -187,3 +187,142 @@ fn confirmation_does_not_treat_a_repeated_enter_or_paste_as_consent() {
     }
     assert!(key(&mut app, Esc).is_empty());
 }
+
+#[test]
+fn general_settings_apply_visually_and_only_save_explicitly_in_live_mode() {
+    use discord_tui::app::{Action, Dialog};
+    use discord_tui::config::InputMode;
+    use discord_tui::storage::StorageCommand;
+    let mut app = mock::demo();
+    let index = |app: &discord_tui::app::AppState, name: &str| {
+        let Some(Dialog::List { items, .. }) = &app.dialog else {
+            panic!("expected settings")
+        };
+        items
+            .iter()
+            .position(|i| i.label.starts_with(name))
+            .unwrap_or_else(|| panic!("missing {name}"))
+    };
+    key(&mut app, F(2));
+    let clock = index(&app, "Clock");
+    assert!(click(&mut app, Hit::Option(clock), MouseButton::Left).is_empty());
+    assert_eq!(app.config.ui.time_format, "12h");
+    let group = index(&app, "Group messages");
+    assert!(app.dispatch(Action::Choose(group)).is_empty());
+    assert!(!app.config.chat.group_messages);
+    key(&mut app, Esc);
+    assert!(draw(&app, 120, 34).1.contains("10:26 AM"));
+    key(&mut app, F(2));
+    let save = index(&app, "Save");
+    assert!(app.dispatch(Action::Choose(save)).is_empty());
+    app.demo = false;
+    app.config.voice.input_mode = InputMode::OpenMicrophone;
+    app.config.voice.start_muted = false;
+    app.voice_disabled = true;
+    key(&mut app, F(2));
+    let voice = index(&app, "Voice & Audio");
+    let Some(Dialog::List { items, .. }) = &app.dialog else {
+        unreachable!()
+    };
+    assert!(!items[voice].enabled);
+    let timestamps = index(&app, "Show timestamps");
+    assert!(app.dispatch(Action::Choose(timestamps)).is_empty());
+    let save = index(&app, "Save");
+    let effects = app.dispatch(Action::Choose(save));
+    let [Effect::Storage(StorageCommand::Save(config))] = effects.as_slice() else {
+        panic!("expected a single config save")
+    };
+    assert!(!config.chat.show_timestamps);
+    assert!(config.voice.enabled);
+    assert!(config.voice.start_muted && config.voice.input_mode == InputMode::PushToTalk);
+    assert!(!draw(&app, 120, 34).1.contains("10:26"));
+}
+
+#[test]
+fn forum_and_media_post_lists_work_in_compact_chat_with_no_sidebar() {
+    use discord_tui::app::{Action, AppEvent};
+    for (parent, child, name) in [(104, 105, "New website"), (106, 107, "Field trip")] {
+        let mut app = mock::demo();
+        app.compact = true;
+        let parent = ChannelId::new(parent);
+        let child = ChannelId::new(child);
+        let mut next = app.rooms[&child].clone();
+        next.id = ChannelId::new(2026);
+        next.name = "Newer post".into();
+        app.observe(AppEvent::ThreadChanged(next));
+        app.dispatch(Action::Open(parent));
+        let (view, text) = draw(&app, 60, 14);
+        assert!(
+            text.contains(name) && text.contains("Newer post") && text.contains("Archives"),
+            "{text}"
+        );
+        key(&mut app, Down);
+        key(&mut app, Enter);
+        assert_eq!(app.channel, Some(child));
+        app.dispatch(Action::Open(parent));
+        let y = text.lines().position(|l| l.contains(name)).unwrap() as u16;
+        mouse(
+            &mut app,
+            &view,
+            4,
+            y,
+            MouseEventKind::Down(MouseButton::Left),
+        );
+        assert_eq!(app.channel, Some(child));
+        app.dispatch(Action::Open(parent));
+        ctrl(&mut app, 'f');
+        type_text(&mut app, "Newer");
+        key(&mut app, Enter);
+        assert_eq!(app.channel, Some(ChannelId::new(2026)));
+    }
+}
+
+#[test]
+fn text_only_mode_opens_voice_channel_chat_and_hides_inactive_call_controls() {
+    let mut app = mock::demo();
+    app.voice_disabled = true;
+    click(
+        &mut app,
+        Hit::Nav(NavRow::Room(mock::VOICE)),
+        MouseButton::Left,
+    );
+    assert_eq!(app.channel, Some(mock::VOICE));
+    assert!(app.call.channel.is_none());
+    for w in [60, 120] {
+        let (v, text) = draw(&app, w, 25);
+        assert!(text.contains("Message ♪Lounge"), "{text}");
+        for control in [
+            Control::Join,
+            Control::Mute,
+            Control::Talk,
+            Control::Disconnect,
+            Control::Deafen,
+        ] {
+            assert!(
+                !v.regions
+                    .iter()
+                    .any(|(_, h)| matches!(h, Hit::Control(c) if *c==control))
+            );
+        }
+    }
+    key(&mut app, Char('i'));
+    type_text(&mut app, "still here");
+    assert!(matches!(
+        key(&mut app, Enter).as_slice(),
+        [Effect::Discord(Command::Send { .. })]
+    ));
+}
+
+#[test]
+fn a_tall_composer_does_not_hide_the_body_of_a_reply_at_minimum_size() {
+    let mut app = mock::demo();
+    let timeline = app.chats.get_mut(&mock::GENERAL).unwrap();
+    let msg = timeline.messages.last_entry().unwrap().into_mut();
+    msg.reply = Some("A previous message".into());
+    msg.body = "Keep me in view".into();
+    timeline.draft.text = "1\n2\n3\n4\n5".into();
+    timeline.draft.cursor = 9;
+    app.focus = Focus::Composer;
+    let screen = draw(&app, 60, 14).1;
+    assert!(screen.contains("Keep me in view"), "{screen}");
+}

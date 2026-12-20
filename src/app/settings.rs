@@ -28,6 +28,71 @@ fn cycle(current: &mut String, devices: &[String], step: i32) {
 }
 
 impl AppState {
+    pub(super) fn preferences(&mut self, setting: Option<Preference>) {
+        use Preference::*;
+        let ui = &mut self.config.ui;
+        let chat = &mut self.config.chat;
+        match setting {
+            Some(Channels) => ui.show_channel_sidebar = !ui.show_channel_sidebar,
+            Some(Members) => ui.show_members = !ui.show_members,
+            Some(Clock) => {
+                ui.time_format = if ui.time_format == "24h" {
+                    "12h"
+                } else {
+                    "24h"
+                }
+                .into()
+            }
+            Some(Timestamps) => chat.show_timestamps = !chat.show_timestamps,
+            Some(GroupMessages) => chat.group_messages = !chat.group_messages,
+            None => {}
+        }
+        let toggle = |label: &str, value: bool, setting| {
+            let state = if value { "On" } else { "Off" };
+            Item::new(
+                format!("{label:<25} {state}"),
+                Action::TogglePreference(setting),
+            )
+        };
+        let items = vec![
+            Item::new("Voice & Audio", Action::Voice(VoiceAction::Settings))
+                .when(!self.voice_disabled && self.config.voice.enabled),
+            toggle("Channel sidebar", ui.show_channel_sidebar, Channels),
+            toggle("Member sidebar", ui.show_members, Members),
+            Item::new(
+                format!("{:<25} {}", "Clock", ui.time_format),
+                Action::TogglePreference(Clock),
+            ),
+            toggle("Show timestamps", chat.show_timestamps, Timestamps),
+            toggle("Group messages", chat.group_messages, GroupMessages),
+            Item::new("Keyboard shortcuts", Action::Help),
+            Item::new(
+                if self.demo {
+                    "Save for this session"
+                } else {
+                    "Save preferences"
+                },
+                Action::SavePreferences,
+            ),
+        ];
+        let selected = items
+            .iter()
+            .position(|item| matches!(item.action, Action::TogglePreference(p) if Some(p)==setting))
+            .unwrap_or(0);
+        self.list(
+            "Settings",
+            if self.demo {
+                "Demo · changes last until you quit"
+            } else {
+                "Changes apply now · Save to keep them next time"
+            },
+            items,
+        );
+        if let Some(Dialog::List { index, .. }) = &mut self.dialog {
+            *index = selected;
+        }
+    }
+
     pub(super) fn open_settings(&mut self) -> Vec<Effect> {
         let mut effects = vec![];
         if self.call.channel.is_some() {
@@ -83,9 +148,11 @@ impl AppState {
         if self.demo {
             vec![]
         } else {
-            vec![Effect::Storage(StorageCommand::Save(Box::new(
-                self.config.clone(),
-            )))]
+            let mut config = self.config.clone();
+            // Opting into an open microphone is specific to the current call.
+            config.voice.input_mode = InputMode::PushToTalk;
+            config.voice.start_muted = true;
+            vec![Effect::Storage(StorageCommand::Save(Box::new(config)))]
         }
     }
 

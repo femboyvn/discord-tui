@@ -40,6 +40,8 @@ pub enum Action {
     Search,
     Help,
     Settings,
+    TogglePreference(Preference),
+    SavePreferences,
     Compose,
     Input(Edit),
     Send,
@@ -70,6 +72,15 @@ pub enum Action {
     Voice(VoiceAction),
     Adjust(usize, u8),
     Back,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Preference {
+    Channels,
+    Members,
+    Clock,
+    Timestamps,
+    GroupMessages,
 }
 
 #[derive(Clone, Copy)]

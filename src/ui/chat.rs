@@ -107,30 +107,23 @@ impl Canvas<'_, '_> {
             );
             return;
         };
+        if room.kind.posts() {
+            self.posts(region(r, 0, 3, r.width, bottom - 3), app, room);
+            return;
+        }
         let chat = app.chat();
         let draft = chat.map(|c| &c.draft);
         let raw = draft.map_or("", |d| d.text.as_str());
         let width = r.width - 10;
         let lines = wrap(raw, width);
-        let height = lines.len().min(4) as u16 + 2;
+        // Leave four timeline rows for reply, author, body and reactions.
+        let visible = usize::from(bottom.saturating_sub(10).clamp(1, 4));
+        let height = lines.len().min(visible) as u16 + 2;
         bottom -= height;
         let compose = inset(region(r, 0, bottom, r.width, height), 2);
         self.fill(compose, t.input);
         self.hit(compose, Hit::Control(Control::Compose));
-        if room.kind.posts() {
-            self.bold(
-                region(compose, 2, 1, compose.width - 12, 1),
-                "Browse posts in the sidebar",
-                t.muted,
-            );
-            self.button(
-                region(compose, compose.width - 10, 1, 9, 1),
-                "Archives",
-                t.link,
-                t.input,
-                Control::Archives,
-            );
-        } else if !room.writable() {
+        if !room.writable() {
             self.text(
                 region(compose, 2, 1, width, 1),
                 "Read-only conversation",
@@ -139,7 +132,7 @@ impl Canvas<'_, '_> {
         } else {
             let before = draft.and_then(|d| raw.get(..d.cursor)).unwrap_or("");
             let cursor_lines = wrap(before, width);
-            let first = cursor_lines.len().saturating_sub(4);
+            let first = cursor_lines.len().saturating_sub(visible);
             if raw.is_empty() {
                 self.text(
                     region(compose, 2, 1, width, 1),
@@ -147,7 +140,7 @@ impl Canvas<'_, '_> {
                     t.muted,
                 );
             } else {
-                for (i, l) in lines.iter().skip(first).take(4).enumerate() {
+                for (i, l) in lines.iter().skip(first).take(visible).enumerate() {
                     self.text(region(compose, 2, i as u16 + 1, width, 1), l, t.text);
                 }
             }
@@ -209,7 +202,7 @@ impl Canvas<'_, '_> {
                     t.chat,
                     Control::VoiceSettings,
                 );
-            } else if room.kind.voice() {
+            } else if room.kind.voice() && app.voice_enabled() && room.permissions.connect() {
                 self.button(
                     detail,
                     if room.kind == Kind::Stage {
@@ -237,8 +230,6 @@ impl Canvas<'_, '_> {
         } else {
             let info = if chat.is_some_and(|c| c.loading) {
                 "Loading messages…"
-            } else if room.kind.posts() {
-                "Choose a post to read its replies"
             } else if !room.history() {
                 "History unavailable"
             } else {
@@ -248,9 +239,71 @@ impl Canvas<'_, '_> {
         }
     }
 
+    fn posts(&mut self, area: Rect, app: &AppState, room: &Room) {
+        let t = self.t;
+        let posts = app.posts();
+        let selected = app.post_index(&posts);
+        let capacity = area.height - 5;
+        let start = start_index(selected, posts.len(), capacity);
+        self.bold(
+            inset(row(area, 1), 2),
+            &format!("POSTS — {}", posts.len()),
+            t.muted,
+        );
+        if posts.is_empty() {
+            self.text(inset(row(area, 2), 2), "No visible posts", t.muted);
+        }
+        for (i, post) in posts.iter().enumerate().skip(start).take(capacity as usize) {
+            let line = inset(row(area, 2 + (i - start) as u16), 1);
+            if i == selected {
+                self.fill(line, t.selected);
+                self.bold(line, "›", t.link);
+            }
+            self.text(
+                region(line, 2, 0, line.width - 13, 1),
+                &post.label(),
+                t.text,
+            );
+            let badge = region(line, line.width - 10, 0, 10, 1);
+            if post.archived {
+                self.text(badge, "Archived", t.muted);
+            } else if let Some(chat) = app.chats.get(&post.id).filter(|c| c.unread > 0) {
+                self.bold(badge, &format!("{} new", chat.unread.min(999)), t.danger);
+            }
+            self.hit(line, Hit::Post(post.id));
+        }
+        let footer = inset(region(area, 0, area.height - 3, area.width, 3), 2);
+        self.fill(footer, t.input);
+        if let Some(post) = posts.get(selected) {
+            let open = region(footer, 2, 1, footer.width - 16, 1);
+            self.bold(open, "Enter   Open post", t.text);
+            self.hit(open, Hit::Post(post.id));
+        }
+        if room.permissions.read_message_history() {
+            self.button(
+                region(footer, footer.width - 12, 1, 11, 1),
+                "a Archives",
+                t.link,
+                t.input,
+                Control::Archives,
+            );
+        }
+    }
+
     fn compact_controls(&mut self, r: Rect, app: &AppState) {
         let t = self.t;
         self.fill(r, t.rail);
+        if !app.voice_enabled() {
+            self.button(
+                region(r, 0, 0, 14, 1),
+                "F2 Settings",
+                t.text,
+                t.rail,
+                Control::Settings,
+            );
+            self.text(region(r, 16, 0, 12, 1), "Text only", t.muted);
+            return;
+        }
         let active = app.call.channel.is_some();
         let key = app.can_hold(crate::app::Hold::Key);
         let mouse = app.can_hold(crate::app::Hold::Mouse);

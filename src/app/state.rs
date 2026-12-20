@@ -58,6 +58,7 @@ pub struct AppState {
     pub focus: Focus,
     pub server_index: usize,
     pub nav_index: usize,
+    pub selected_post: Option<ChannelId>,
     pub member_index: usize,
     pub collapsed: HashSet<ChannelId>,
     pub(super) forgotten: HashSet<ChannelId>,
@@ -93,6 +94,7 @@ impl AppState {
             focus: Focus::Chat,
             server_index: 0,
             nav_index: 0,
+            selected_post: None,
             member_index: 0,
             collapsed: HashSet::new(),
             forgotten: HashSet::new(),
@@ -117,6 +119,35 @@ impl AppState {
 
     pub fn chat(&self) -> Option<&Timeline> {
         self.channel.and_then(|id| self.chats.get(&id))
+    }
+
+    pub fn voice_enabled(&self) -> bool {
+        self.config.voice.enabled && !self.voice_disabled
+    }
+
+    pub fn posts(&self) -> Vec<&Room> {
+        let Some(parent) = self.room().filter(|r| r.kind.posts()) else {
+            return vec![];
+        };
+        let mut posts: Vec<_> = self
+            .rooms
+            .values()
+            .filter(|r| {
+                r.kind == Kind::Thread
+                    && r.parent == Some(parent.id)
+                    && r.guild == parent.guild
+                    && r.chat_access()
+            })
+            .collect();
+        posts.sort_unstable_by_key(|r| (r.archived, std::cmp::Reverse(r.id)));
+        posts
+    }
+
+    pub fn post_index(&self, posts: &[&Room]) -> usize {
+        posts
+            .iter()
+            .position(|r| Some(r.id) == self.selected_post)
+            .unwrap_or(0)
     }
 
     pub fn name(&self, id: UserId) -> String {
