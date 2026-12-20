@@ -90,9 +90,17 @@ class TerminalTest(unittest.TestCase):
         os.write(self.master, b"\x03")
         self.finish()
 
-    def test_demo_opens_a_conversation(self):
+    def test_demo_switches_conversations_and_opens_audio_settings(self):
         self.start("--demo")
         self.wait(b"general")
+        os.write(self.master, b"\x0bLounge\r")
+        self.wait(b"Join voice")
+        os.write(self.master, b"\x1b[Z\r")
+        self.wait(b"Voice connected")
+        os.write(self.master, b"\x1b[20~")
+        self.wait(b"Input device")
+        os.write(self.master, b"\x1b[18~")
+        self.wait(b"Voice disconnected")
         os.write(self.master, b"\x03")
         self.finish()
 

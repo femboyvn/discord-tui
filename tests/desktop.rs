@@ -38,6 +38,27 @@ fn responsive_breakpoints() {
 }
 
 #[test]
+fn compact_labels_signal_clipping_and_keep_a_body_below_each_author() {
+    let mut app = mock::demo();
+    let compact = render(&app, 60, 18);
+    let header = compact.lines().nth(1).unwrap();
+    assert!(header.contains("…  Search"), "{header}");
+    app.config.ui.show_members = false;
+    let medium = render(&app, 90, 27);
+    assert!(
+        !medium.contains("(A)  Avery Chen") || medium.contains("Morning!"),
+        "{medium}"
+    );
+
+    // The final full glyph must survive even if the next glyph is wide.
+    app.rooms.get_mut(&mock::GENERAL).unwrap().topic = "界".repeat(30);
+    let screen = render(&app, 60, 18);
+    let header = screen.lines().nth(1).unwrap();
+    assert!(header.contains("界…"), "{header}");
+    assert!(header.trim_end().ends_with("Search  Members"), "{header}");
+}
+
+#[test]
 fn small_screens_never_panic_or_expose_chat() {
     let app = mock::demo();
     for (w, h) in [(1, 1), (0, 0), (12, 4), (120, 5), (50, 50)] {

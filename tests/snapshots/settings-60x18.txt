@@ -1,0 +1,16 @@
+
+
+
+    Settings                                          ×
+    Demo · changes last until you quit
+
+   › Voice & Audio
+     Channel sidebar           On
+     Member sidebar            On
+     Clock                     24h
+     Show timestamps           On
+     Group messages            On
+     Keyboard shortcuts
+     Save for this session
+
+    Enter Select    Esc Close

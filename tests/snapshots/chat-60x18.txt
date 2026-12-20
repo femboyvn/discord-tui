@@ -1,10 +1,10 @@
 
-  ☰  # general │ Team updates and conver  Search  Members
+  ☰  # general │ Team updates and conve…  Search  Members
 ────────────────────────────────────────────────────────────
   (L)  Luca                                          10:24
        Let's meet in Lounge for a quick sound check first.
 
-   ↳  Luca   Let's meet in Lounge for a quick sound check
+   ↳  Luca   Let's meet in Lounge for a quick sound check …
   (O)  Orbit  APP                                    10:25
        The room is booked for 15:00 UTC. See you there!
 

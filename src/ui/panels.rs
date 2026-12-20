@@ -362,7 +362,7 @@ impl Canvas<'_, '_> {
                         ""
                     };
                     let w = self.text(
-                        region(line, 4, 0, r.width - 5, 1),
+                        region(line, 4, 0, r.width - 5 - suffix.len() as u16, 1),
                         &m.user.name,
                         if p == Presence::Offline {
                             t.muted

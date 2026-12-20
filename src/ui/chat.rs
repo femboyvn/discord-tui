@@ -1,6 +1,5 @@
 use super::*;
 use chrono::Local;
-use unicode_segmentation::UnicodeSegmentation;
 
 fn wrap(text: &str, width: u16) -> Vec<String> {
     let width = usize::from(width.max(1));
@@ -382,10 +381,10 @@ impl Canvas<'_, '_> {
             if bottom == 0 {
                 break;
             }
-            date = display_time(msg);
+            let msg_date = display_time(msg);
             let day_break = iter
                 .peek()
-                .is_some_and(|(_, m)| display_time(m).date() != date.date());
+                .is_some_and(|(_, m)| display_time(m).date() != msg_date.date());
             let unread_break = chat.first_unread == Some(*id);
             let grouped = app.config.chat.group_messages
                 && msg.reply.is_none()
@@ -395,12 +394,14 @@ impl Canvas<'_, '_> {
                     m.author.id == msg.author.id
                         && (0..300).contains(&(msg.time - m.time).num_seconds())
                 });
+            let header = usize::from(msg.reply.is_some()) + usize::from(!grouped);
+            if usize::from(bottom) <= header {
+                break;
+            }
+            date = msg_date;
             let content = markdown::message(msg, app, t);
             let lines = content.line_count(r.width - 9).max(1);
-            let count = lines
-                + usize::from(!msg.reactions.is_empty())
-                + usize::from(msg.reply.is_some())
-                + usize::from(!grouped);
+            let count = lines + usize::from(!msg.reactions.is_empty()) + header;
             let height = count.min(usize::from(bottom)) as u16;
             let block = region(r, 0, bottom - height, r.width, height);
             let selected = chat.selected == Some(*id);
@@ -411,7 +412,7 @@ impl Canvas<'_, '_> {
             let mut y = 0;
             if let Some(reply) = &msg.reply {
                 self.text(
-                    region(block, 3, y, r.width - 5, 1),
+                    region(block, 3, y, r.width - 4, 1),
                     &format!("↳  {reply}"),
                     t.muted,
                 );
@@ -425,7 +426,18 @@ impl Canvas<'_, '_> {
                 };
                 let initial = msg.author.name.chars().next().unwrap_or('?');
                 self.bold(region(block, 2, y, 4, 1), &format!("({initial})"), c);
-                let w = self.bold(region(block, 7, y, r.width - 20, 1), &msg.author.name, c);
+                let timestamp = if app.config.chat.show_timestamps {
+                    if app.config.ui.time_format == "12h" {
+                        8
+                    } else {
+                        5
+                    }
+                } else {
+                    0
+                };
+                let badge = if msg.author.bot { 6 } else { 0 };
+                let name_width = r.width - 10 - timestamp - badge;
+                let w = self.bold(region(block, 7, y, name_width, 1), &msg.author.name, c);
                 if msg.author.bot {
                     self.styled(
                         region(block, 8 + w, y, 5, 1),

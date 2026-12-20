@@ -39,6 +39,10 @@ fn responsive_screens() {
     app.dispatch(Action::ToggleMembers);
     snapshot("members", &app, 119, 30);
     snapshot("desktop", &app, 120, 34);
+    app.dispatch(Action::Open(ChannelId::new(104)));
+    snapshot("forum", &app, 60, 14);
+    app.dispatch(Action::Settings);
+    snapshot("settings", &app, 60, 18);
 }
 
 #[test]

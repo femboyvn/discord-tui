@@ -21,7 +21,7 @@
                                   (L)  Luca                                               10:24    ○ Jess
                                        Let's meet in Lounge for a quick sound check first.         ○ Nina
                                                                                                    ○ Owen
-                                   ↳  Luca   Let's meet in Lounge for a quick sound check first    ○ Ren
+                                   ↳  Luca   Let's meet in Lounge for a quick sound check first.   ○ Ren
                                   (O)  Orbit  APP                                         10:25    ○ Sam
                                        The room is booked for 15:00 UTC. See you there!            ○ Theo
 

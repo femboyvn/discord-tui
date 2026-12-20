@@ -19,6 +19,7 @@ use ratatui::{
     widgets::{Block, Clear, Paragraph},
 };
 pub use theme::Theme;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -104,13 +105,28 @@ impl Canvas<'_, '_> {
         if r.is_empty() {
             return 0;
         }
-        let text = self.t.clean(s);
-        let w = text.width().min(r.width as usize) as u16;
+        let mut text = self.t.clean(s);
+        let mut w = text.width();
+        if w > usize::from(r.width) {
+            let mut clipped = String::new();
+            w = 0;
+            for cluster in text.graphemes(true) {
+                let next = w + cluster.width();
+                if next >= usize::from(r.width) {
+                    break;
+                }
+                clipped.push_str(cluster);
+                w = next;
+            }
+            clipped.push(if self.t.ascii { '.' } else { '…' });
+            w += 1;
+            text = clipped.into();
+        }
         self.frame.render_widget(
             Paragraph::new(text.as_ref()).style(style),
             region(r, 0, 0, r.width, 1),
         );
-        w
+        w as u16
     }
 
     fn text(&mut self, r: Rect, s: &str, c: Color) -> u16 {
