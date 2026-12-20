@@ -164,7 +164,7 @@ impl Rest {
             }
             Archives(parent) => {
                 let room = self.room(parent).await?;
-                AppEvent::Archived(parent, messages::archives(http, &room).await?)
+                AppEvent::Archived(parent, messages::archives(http, &room, self.bot).await?)
             }
         };
         Ok(Some(event))

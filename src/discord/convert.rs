@@ -1,7 +1,7 @@
 //! Reduce Discord payloads to the subset the UI uses. Never serialize a snapshot.
 use crate::models::*;
 use serenity::all as api;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub fn user(u: &api::User) -> User {
     User {
@@ -134,12 +134,46 @@ pub fn catalog(g: &api::Guild, bot: UserId) -> (Guild, Vec<Room>) {
     (guild, rooms)
 }
 
+/// Nested threads can omit the enclosing guild ID. Serenity substitutes
+/// GuildId::default() in that case. Accept it only within a scoped list and
+/// derive access from a visible parent. Standalone lookups stay strict.
+pub fn thread_list(
+    parents: &[Room],
+    bot: UserId,
+    threads: &[api::GuildChannel],
+    members: &[api::ThreadMember],
+) -> Vec<Room> {
+    let parents: HashMap<_, _> = parents.iter().map(|r| (r.id, r)).collect();
+    let joined: HashSet<_> = members
+        .iter()
+        .filter(|m| m.user_id == bot)
+        .map(|m| m.id)
+        .collect();
+    threads
+        .iter()
+        .filter_map(|c| {
+            let parent = parents.get(&c.parent_id?)?;
+            let guild = parent.guild?;
+            if c.guild_id != GuildId::default() && c.guild_id != guild {
+                return None;
+            }
+            let mut thread = room(c, parent.permissions)?;
+            thread.guild = Some(guild);
+            if thread.private_membership.is_some() && joined.contains(&c.id) {
+                thread.private_membership = Some(true);
+            }
+            thread.inherit(parent).then_some(thread)
+        })
+        .collect()
+}
+
 pub fn snapshot(g: &api::Guild, bot: UserId) -> (Guild, Vec<Room>) {
     let (mut guild, mut rooms) = catalog(g, bot);
     // GuildCreate supplies an initial active-thread set. Serenity does not
     // update this set for ThreadListSync, so subsequent catalogs only carry
     // parent channels. Thread events own the incremental thread set.
-    rooms.extend(g.threads.iter().filter_map(|c| visible_room(g, bot, c)));
+    let active = thread_list(&rooms, bot, &g.threads, &[]);
+    rooms.extend(active);
     guild.members = g.members.iter().map(|(&id, m)| (id, member(m))).collect();
     guild.presence = g
         .presences

@@ -58,7 +58,7 @@ fn archive_request(
     Request::new(route, LightMethod::Get).params(Some(params))
 }
 
-pub(super) async fn archives(http: &Http, parent: &Room) -> Response<Vec<Room>> {
+pub(super) async fn archives(http: &Http, parent: &Room, bot: UserId) -> Response<Vec<Room>> {
     if !parent.permissions.read_message_history()
         || !matches!(
             parent.kind,
@@ -96,12 +96,12 @@ pub(super) async fn archives(http: &Http, parent: &Room) -> Response<Vec<Room>> 
                         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
                 ),
             });
-            rooms.extend(
-                page.threads
-                    .iter()
-                    .filter(|c| c.parent_id == Some(parent.id) && Some(c.guild_id) == parent.guild)
-                    .filter_map(|c| convert::room(c, parent.permissions)),
-            );
+            rooms.extend(convert::thread_list(
+                std::slice::from_ref(parent),
+                bot,
+                &page.threads,
+                &page.members,
+            ));
             if !page.has_more || cursor.is_none() || before == cursor {
                 break;
             }

@@ -42,6 +42,58 @@ fn guild() -> api::Guild {
 }
 
 #[test]
+fn guild_create_threads_inherit_omitted_guild_but_never_cross_servers() {
+    let mut g = guild();
+    g.id = GuildId::new(900);
+    let mut role = g.roles.drain().next().unwrap().1;
+    role.id = g.id.everyone_role();
+    g.roles.insert(role.id, role);
+    let mut other = g.threads[0].clone();
+    other.id = ChannelId::new(40);
+    other.guild_id = GuildId::new(901);
+    g.threads.push(other);
+    let mut payload = serde_json::to_value(g).unwrap();
+    payload["threads"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("guild_id");
+    let event: api::GuildCreateEvent = serde_json::from_value(payload).unwrap();
+    let (_, rooms) = convert::snapshot(&event.guild, mock::BOT);
+    let posts: Vec<_> = rooms.iter().filter(|r| r.kind == Kind::Thread).collect();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].id, ChannelId::new(21));
+    assert_eq!(posts[0].guild, Some(event.guild.id));
+    assert!(posts[0].writable());
+}
+
+#[test]
+fn private_thread_memberships_from_lists_survive_loss_of_manage_threads() {
+    let mut g = guild();
+    let role = g.roles.get_mut(&RoleId::new(1)).unwrap();
+    role.permissions.insert(Permissions::MANAGE_THREADS);
+    let parent = g.channels.get_mut(&ChannelId::new(20)).unwrap();
+    parent.kind = api::ChannelType::Text;
+    g.threads[0].kind = api::ChannelType::PrivateThread;
+    let mut other = g.threads[0].clone();
+    other.id = ChannelId::new(23);
+    g.threads.push(other);
+    let membership = serde_json::from_value(serde_json::json!({
+        "id": "21", "user_id": mock::BOT, "flags": 0, "join_timestamp": "2026-01-01T00:00:00Z"
+    }))
+    .unwrap();
+    let (_, parents) = convert::catalog(&g, mock::BOT);
+    let mut threads = convert::thread_list(&parents, mock::BOT, &g.threads, &[membership]);
+    let mut parent = parents
+        .into_iter()
+        .find(|r| r.id == ChannelId::new(20))
+        .unwrap();
+    parent.permissions.remove(Permissions::MANAGE_THREADS);
+    assert_eq!(threads.len(), 2);
+    assert!(threads[0].inherit(&parent));
+    assert!(!threads[1].inherit(&parent));
+}
+
+#[test]
 fn parent_overwrites_hide_posts_and_media_uses_discord_type_16() {
     let mut g = guild();
     let (_, rooms) = convert::snapshot(&g, mock::BOT);

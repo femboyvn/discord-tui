@@ -95,12 +95,13 @@ impl EventHandler for Gateway {
 
     async fn guild_create(&self, ctx: Context, mut guild: Guild, _: Option<bool>) {
         let id = guild.id;
-        if !guild.members.contains_key(&self.bot)
-            && let Ok(me) = ctx.http.get_member(id, self.bot).await
-        {
+        // A REST fallback fills this snapshot only. Still request members
+        // so the shared Serenity cache can authorize later REST/voice work.
+        let missing_bot = !guild.members.contains_key(&self.bot);
+        let incomplete = missing_bot || guild.members.len() < guild.member_count as usize;
+        if missing_bot && let Ok(me) = ctx.http.get_member(id, self.bot).await {
             guild.members.insert(self.bot, me);
         }
-        let incomplete = guild.members.len() < guild.member_count as usize;
         let (guild, rooms) = convert::snapshot(&guild, self.bot);
         #[cfg(feature = "voice")]
         if let Some(v) = &self.voice {
@@ -130,7 +131,10 @@ impl EventHandler for Gateway {
         self.catalog(&ctx, g.id).await;
     }
 
-    async fn guild_members_chunk(&self, _: Context, c: GuildMembersChunkEvent) {
+    async fn guild_members_chunk(&self, ctx: Context, c: GuildMembersChunkEvent) {
+        if c.members.contains_key(&self.bot) {
+            self.catalog(&ctx, c.guild_id).await;
+        }
         let members = c.members.values().map(convert::member).collect();
         let presence = c
             .presences
@@ -245,10 +249,8 @@ impl EventHandler for Gateway {
     }
     async fn thread_list_sync(&self, ctx: Context, ts: ThreadListSyncEvent) {
         let Some(rooms) = ctx.cache.guild(ts.guild_id).map(|g| {
-            ts.threads
-                .iter()
-                .filter_map(|c| convert::visible_room(&g, self.bot, c))
-                .collect()
+            let (_, parents) = convert::catalog(&g, self.bot);
+            convert::thread_list(&parents, self.bot, &ts.threads, &ts.members)
         }) else {
             return;
         };
