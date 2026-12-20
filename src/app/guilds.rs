@@ -49,6 +49,7 @@ impl AppState {
         out: &mut Vec<Effect>,
     ) {
         let gid = guild.id;
+        let recovered = self.unavailable.remove(&gid);
         let new = !self.guilds.contains_key(&gid);
         let selected = (self.guild == Some(gid))
             .then(|| self.member_selected())
@@ -111,15 +112,7 @@ impl AppState {
                 // Discard no-longer-readable history including search results.
                 // Keep unsent text scoped to this conversation.
                 if let Some(chat) = self.chats.get_mut(&old.id) {
-                    let mut draft = chat
-                        .suspended
-                        .take()
-                        .unwrap_or_else(|| std::mem::take(&mut chat.draft));
-                    draft.reply = None;
-                    *chat = Timeline {
-                        draft,
-                        ..Timeline::default()
-                    };
+                    chat.clear_history();
                 }
                 if self.channel == Some(old.id) {
                     self.dialog = None;
@@ -136,6 +129,12 @@ impl AppState {
         }
         if self.guild == Some(gid) && self.channel.is_none() {
             self.select_server(Some(gid), out);
+        }
+        if self.guild == Some(gid) {
+            if recovered {
+                self.status = "Server available".into();
+            }
+            self.load_current_history(out);
         }
         let index = self.servers().position(|g| g == self.guild).unwrap_or(0);
         self.server_index = index;
@@ -163,7 +162,32 @@ impl AppState {
         }
     }
 
+    pub(super) fn pause_guild(&mut self, id: GuildId) {
+        let Some(g) = self.guilds.get_mut(&id) else {
+            return;
+        };
+        self.unavailable.insert(id);
+        g.members.clear();
+        g.roster.clear();
+        g.roles.clear();
+        g.presence.clear();
+        g.voice.clear();
+        g.count = 0;
+        for room in self.rooms.values_mut().filter(|r| r.guild == Some(id)) {
+            room.permissions = Permissions::empty();
+            if let Some(chat) = self.chats.get_mut(&room.id) {
+                chat.clear_history();
+            }
+        }
+        if self.guild == Some(id) {
+            self.dialog = None;
+            self.focus = Focus::Chat;
+            self.status = "Server unavailable · drafts kept".into();
+        }
+    }
+
     pub(super) fn remove_guild(&mut self, id: GuildId) {
+        self.unavailable.remove(&id);
         self.guilds.remove(&id);
         let removed: Vec<_> = self
             .rooms
@@ -180,6 +204,8 @@ impl AppState {
             self.focus = Focus::Servers;
             self.dialog = None;
         }
+        let index = self.servers().position(|g| g == self.guild).unwrap_or(0);
+        self.server_index = index;
     }
 
     pub(super) fn refresh_roster(&mut self, guild: GuildId) {

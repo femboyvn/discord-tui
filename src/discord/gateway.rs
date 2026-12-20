@@ -60,6 +60,15 @@ impl EventHandler for Gateway {
             .await;
             return;
         }
+        // A fresh Identify after an outage replaces a shard's list. A
+        // successful Resume instead replays changes for the old list.
+        let (shard, total) = ready.shard.map_or((0, 1), |s| (s.id.0, s.total));
+        self.emit(Event::GuildList {
+            shard,
+            total,
+            guilds: ready.guilds.into_iter().map(|g| g.id).collect(),
+        })
+        .await;
         self.emit(Event::Connected(true)).await;
         #[cfg(feature = "voice")]
         if let Some(v) = &self.voice {
@@ -109,7 +118,12 @@ impl EventHandler for Gateway {
         if let Some(v) = &self.voice {
             v.permissions(g.id, &[]);
         }
-        self.emit(Event::GuildRemoved(g.id)).await;
+        self.emit(if g.unavailable {
+            Event::GuildUnavailable(g.id)
+        } else {
+            Event::GuildRemoved(g.id)
+        })
+        .await;
     }
 
     async fn guild_update(&self, ctx: Context, _: Option<Guild>, g: PartialGuild) {

@@ -297,6 +297,9 @@ pub struct Timeline {
     pub deleted: HashSet<MessageId>,
     pub loaded: bool,
     pub loading: bool,
+    // The last page as it stood before a refresh. Gateway updates remove
+    // their IDs so a delayed REST response cannot overwrite them.
+    refreshing: Option<HashSet<MessageId>>,
     pub exhausted: bool,
     pub unread: u32,
     pub first_unread: Option<MessageId>,
@@ -310,6 +313,98 @@ pub struct Timeline {
 }
 
 impl Timeline {
+    pub(crate) fn begin_recent(&mut self, limit: u8) {
+        self.loading = true;
+        self.refreshing = Some(
+            self.messages
+                .keys()
+                .rev()
+                .take(usize::from(limit))
+                .copied()
+                .collect(),
+        );
+    }
+
+    pub(crate) fn live_message(&mut self, id: MessageId) -> Option<&mut Message> {
+        if let Some(pending) = &mut self.refreshing {
+            pending.remove(&id);
+        }
+        self.messages.get_mut(&id)
+    }
+
+    pub(crate) fn finish_page(&mut self, channel: ChannelId, page: Vec<Message>, more: bool) {
+        let mut refresh = self.refreshing.take();
+        let mut oldest = None;
+        for msg in page {
+            if msg.channel != channel || self.deleted.contains(&msg.id) {
+                continue;
+            }
+            oldest = Some(oldest.map_or(msg.id, |id: MessageId| id.min(msg.id)));
+            if refresh
+                .as_mut()
+                .is_some_and(|pending| pending.remove(&msg.id))
+            {
+                self.messages.insert(msg.id, msg);
+            } else {
+                self.messages.entry(msg.id).or_insert(msg);
+            }
+        }
+        if let Some(pending) = refresh {
+            // A message absent from the returned range was deleted while
+            // offline. Older pages have no authority over the latest page.
+            for id in pending {
+                if !more || oldest.is_some_and(|first| id >= first) {
+                    self.remove_message(id);
+                }
+            }
+        }
+        self.loaded = true;
+        self.loading = false;
+        self.exhausted = !more;
+    }
+
+    pub(crate) fn fail_page(&mut self) {
+        self.loading = false;
+        self.refreshing = None;
+    }
+
+    pub(crate) fn remove_message(&mut self, id: MessageId) {
+        self.deleted.insert(id);
+        let removed = self.messages.remove(&id);
+        if self.selected == Some(id) {
+            self.selected = self.messages.range(..id).next_back().map(|(k, _)| *k);
+            self.offset = 0;
+        }
+        if self.draft.edit == Some(id) {
+            self.draft = self.suspended.take().unwrap_or_default();
+        }
+        for draft in std::iter::once(&mut self.draft).chain(&mut self.suspended) {
+            if draft.reply == Some(id) {
+                draft.reply = None;
+            }
+        }
+        if removed.is_some() && self.first_unread.is_some_and(|first| id >= first) {
+            self.unread = self.unread.saturating_sub(1);
+            if self.first_unread == Some(id) {
+                self.first_unread = self.messages.range(id..).next().map(|(k, _)| *k);
+            }
+        }
+    }
+
+    /// Never keep received history or an edit of a received message after
+    /// access loss. A suspended local draft is still owned by the operator.
+    pub(crate) fn clear_history(&mut self) {
+        let mut draft = self
+            .suspended
+            .take()
+            .unwrap_or_else(|| std::mem::take(&mut self.draft));
+        draft.reply = None;
+        *self = Timeline {
+            draft,
+            ..Timeline::default()
+        };
+    }
+
     pub fn current(&self) -> Option<&Message> {
         self.selected
             .and_then(|id| self.messages.get(&id))

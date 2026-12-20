@@ -271,3 +271,132 @@ fn voice_text_is_cleared_if_connect_is_revoked() {
     assert!(!app.rooms[&mock::VOICE].history());
     assert!(app.chat().is_none_or(|c| c.messages.is_empty()));
 }
+
+#[test]
+fn temporary_outage_closes_voice_and_revalidates_access_before_restoring_a_draft() {
+    let mut app = mock::demo();
+    let gid = app.guild.unwrap();
+    let id = mock::GENERAL;
+    app.dispatch(Action::Voice(VoiceAction::Join(mock::VOICE)));
+    app.dispatch(Action::Open(id));
+    app.dispatch(Action::Input(Edit::Insert("still composing".into())));
+    let late = app.chat().unwrap().current().unwrap().clone();
+    let effects = app.observe(AppEvent::GuildUnavailable(gid));
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::Voice(discord_tui::voice::VoiceCommand::Leave)))
+    );
+    assert!(app.call.channel.is_none());
+    assert!(!app.room().unwrap().writable());
+    assert!(app.chat().unwrap().messages.is_empty());
+    assert!(app.dispatch(Action::Send).is_empty());
+    app.observe(AppEvent::Sent(late.clone()));
+    app.observe(AppEvent::Incoming(late));
+    assert!(app.chat().unwrap().messages.is_empty());
+
+    let mut data = mock::demo();
+    let g = data.guilds.remove(&gid).unwrap();
+    let rooms = data
+        .rooms
+        .into_values()
+        .filter(|r| r.guild == Some(gid))
+        .collect();
+    let effects = app.observe(AppEvent::GuildLoaded(Box::new(g), rooms));
+    assert!(effects.iter().any(
+        |e| matches!(e, Effect::Discord(Command::History{channel,before:None, ..}) if *channel==id)
+    ));
+    assert_eq!(app.channel, Some(id));
+    assert!(app.room().unwrap().writable());
+    assert_eq!(app.chat().unwrap().draft.text, "still composing");
+    assert!(app.call.channel.is_none());
+    app.observe(AppEvent::GuildRemoved(gid));
+    assert!(!app.guilds.contains_key(&gid));
+    assert!(!app.chats.contains_key(&id));
+}
+
+#[test]
+fn fresh_ready_discards_departed_servers_only_on_its_own_shard() {
+    let mut app = mock::demo();
+    let mut other = mock::demo().guilds.remove(&GuildId::new(2)).unwrap();
+    other.id = GuildId::new(1 << 22);
+    let other_id = other.id;
+    app.observe(AppEvent::GuildLoaded(Box::new(other), vec![]));
+    app.observe(AppEvent::GuildList {
+        shard: 0,
+        total: 2,
+        guilds: [GuildId::new(2)].into(),
+    });
+    assert!(app.guilds.contains_key(&GuildId::new(2)));
+    assert!(app.guilds.contains_key(&other_id));
+    assert_eq!(app.guilds.len(), 2);
+    assert!(!app.rooms.contains_key(&mock::GENERAL));
+    assert!(!app.chats.contains_key(&mock::GENERAL));
+}
+
+#[test]
+fn reconnect_refreshes_messages_without_overwriting_new_gateway_edits() {
+    let mut app = mock::demo();
+    let channel = mock::GENERAL;
+    let mut latest = app.chat().unwrap().current().unwrap().clone();
+    let id = latest.id;
+    latest.edited = true;
+    latest.body = "edited during outage".into();
+    app.observe(AppEvent::Connected(false));
+    app.observe(AppEvent::Connected(true));
+    app.observe(AppEvent::HistoryLoaded {
+        channel,
+        messages: vec![latest.clone()],
+        more: true,
+    });
+    assert_eq!(
+        app.chat().unwrap().messages[&id].body,
+        "edited during outage"
+    );
+    app.observe(AppEvent::Connected(false));
+    app.observe(AppEvent::Connected(true));
+    app.observe(AppEvent::MessagePatch {
+        channel,
+        id,
+        body: Some("newer than history".into()),
+        attachments: None,
+        reactions: None,
+    });
+    app.observe(AppEvent::HistoryLoaded {
+        channel,
+        messages: vec![latest],
+        more: true,
+    });
+    assert_eq!(app.chat().unwrap().messages[&id].body, "newer than history");
+}
+
+#[test]
+fn reconnect_also_refreshes_dms_and_inactive_conversations_on_next_open() {
+    let mut app = mock::demo();
+    let id = ChannelId::new(901);
+    app.dispatch(Action::Open(id));
+    app.observe(AppEvent::Connected(false));
+    app.observe(AppEvent::Connected(true));
+    let effects = app.dispatch(Action::Open(mock::GENERAL));
+    assert!(
+        matches!(effects.as_slice(),[Effect::Discord(Command::History{channel, before:None,..})] if *channel==mock::GENERAL)
+    );
+    app.observe(AppEvent::HistoryLoaded {
+        channel: mock::GENERAL,
+        messages: vec![],
+        more: false,
+    });
+    assert!(app.chat().unwrap().messages.is_empty());
+    app.guilds.clear();
+    app.dispatch(Action::Open(id));
+    app.observe(AppEvent::HistoryLoaded {
+        channel: id,
+        messages: vec![],
+        more: false,
+    });
+    app.observe(AppEvent::Connected(false));
+    let effects = app.observe(AppEvent::Connected(true));
+    assert!(
+        matches!(effects.as_slice(),[Effect::Discord(Command::History{channel,before:None,..})] if *channel==id)
+    );
+}

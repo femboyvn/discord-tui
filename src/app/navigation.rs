@@ -318,8 +318,17 @@ impl AppState {
         self.focus = Focus::Chat;
         let chat = self.chats.entry(id).or_default();
         chat.unread = 0;
-        if can_read && !chat.loaded && !chat.loading {
-            chat.loading = true;
+        self.load_current_history(out);
+    }
+
+    pub(super) fn load_current_history(&mut self, out: &mut Vec<Effect>) {
+        if let Some(id) = self.channel
+            && self.rooms.get(&id).is_some_and(Room::history)
+            && let Some(chat) = self.chats.get_mut(&id)
+            && !chat.loaded
+            && !chat.loading
+        {
+            chat.begin_recent(self.config.chat.history_page_size);
             out.push(Effect::Discord(Command::History {
                 channel: id,
                 before: None,

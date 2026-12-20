@@ -41,23 +41,15 @@ impl AppState {
                 }
             }
             Connected(connected) => {
-                let reconnect =
-                    connected && !self.connected && self.me.is_some() && !self.guilds.is_empty();
+                let reconnect = connected && !self.connected;
                 self.connected = connected;
                 if connected {
                     self.status.clear();
-                    if reconnect
-                        && let Some(channel) = self.channel
-                        && self.room().is_some_and(|r| r.history())
-                        && let Some(chat) = self.chats.get_mut(&channel)
-                        && !chat.loading
-                    {
-                        chat.loading = true;
-                        out.push(Effect::Discord(Command::History {
-                            channel,
-                            before: None,
-                            limit: self.config.chat.history_page_size,
-                        }));
+                    if reconnect {
+                        for chat in self.chats.values_mut() {
+                            chat.loaded = false;
+                        }
+                        self.load_current_history(&mut out);
                     }
                 } else {
                     self.status = "Reconnecting… · drafts kept".into();
@@ -68,8 +60,32 @@ impl AppState {
                     }
                 }
             }
+            GuildList {
+                shard,
+                total,
+                guilds,
+            } => {
+                if shard < total {
+                    let removed: Vec<_> = self
+                        .guilds
+                        .keys()
+                        .copied()
+                        .filter(|&id| {
+                            serenity::utils::shard_id(id, total) == shard && !guilds.contains(&id)
+                        })
+                        .collect();
+                    for id in removed {
+                        self.remove_guild(id);
+                    }
+                }
+            }
             GuildLoaded(g, rooms) => self.load_guild(*g, rooms, true, changed, &mut out),
-            Catalog(g, rooms) => self.load_guild(*g, rooms, false, changed, &mut out),
+            Catalog(g, rooms) => {
+                if !self.unavailable.contains(&g.id) {
+                    self.load_guild(*g, rooms, false, changed, &mut out);
+                }
+            }
+            GuildUnavailable(id) => self.pause_guild(id),
             GuildRemoved(id) => self.remove_guild(id),
             RoomRemoved(id) => self.remove_room(id),
             ThreadChanged(room) => {
@@ -202,7 +218,7 @@ impl AppState {
                 if let Some(m) = self
                     .chats
                     .get_mut(&channel)
-                    .and_then(|c| c.messages.get_mut(&id))
+                    .and_then(|c| c.live_message(id))
                 {
                     if let Some(text) = body {
                         m.edited = true;
@@ -226,7 +242,7 @@ impl AppState {
                 if let Some(m) = self
                     .chats
                     .get_mut(&channel)
-                    .and_then(|c| c.messages.get_mut(&message))
+                    .and_then(|c| c.live_message(message))
                 {
                     match (emoji, add) {
                         (None, _) => m.reactions.clear(),
@@ -258,24 +274,14 @@ impl AppState {
             Updated(msg) => {
                 if let Some(chat) = self.chats.get_mut(&msg.channel)
                     && !chat.deleted.contains(&msg.id)
-                    && (chat.messages.contains_key(&msg.id) || chat.loading)
+                    && (chat.live_message(msg.id).is_some() || chat.loading)
                 {
                     chat.messages.insert(msg.id, msg);
                 }
             }
             Deleted(ch, id) => {
                 if let Some(chat) = self.chats.get_mut(&ch) {
-                    chat.deleted.insert(id);
-                    chat.messages.remove(&id);
-                    if chat.selected == Some(id) {
-                        chat.selected = chat.messages.range(..id).next_back().map(|(k, _)| *k);
-                    }
-                    if chat.draft.edit == Some(id) {
-                        chat.draft = chat.suspended.take().unwrap_or_default();
-                    }
-                    if chat.draft.reply == Some(id) {
-                        chat.draft.reply = None;
-                    }
+                    chat.remove_message(id);
                 }
             }
             HistoryLoaded {
@@ -286,28 +292,27 @@ impl AppState {
                 if self.rooms.get(&channel).is_some_and(|r| r.history())
                     && let Some(chat) = self.chats.get_mut(&channel)
                 {
-                    for msg in messages {
-                        if msg.channel == channel && !chat.deleted.contains(&msg.id) {
-                            chat.messages.entry(msg.id).or_insert(msg);
-                        }
-                    }
-                    chat.loaded = true;
-                    chat.loading = false;
-                    chat.exhausted = !more;
+                    chat.finish_page(channel, messages, more);
                 }
             }
             HistoryFailed(channel) => {
                 if let Some(chat) = self.chats.get_mut(&channel) {
-                    chat.loading = false;
+                    chat.fail_page();
                 }
                 self.status = "History unavailable · reopen to retry".into();
             }
             Sent(msg) => {
-                if let Some(chat) = self.chats.get_mut(&msg.channel) {
+                if self
+                    .rooms
+                    .get(&msg.channel)
+                    .is_some_and(|r| r.chat_access())
+                    && let Some(chat) = self.chats.get_mut(&msg.channel)
+                {
                     if chat.sending.take().is_some_and(|sent| sent == chat.draft) {
                         chat.draft = chat.suspended.take().unwrap_or_default();
                     }
                     if !chat.deleted.contains(&msg.id) {
+                        chat.live_message(msg.id);
                         chat.messages.insert(msg.id, msg);
                     }
                     chat.selected = None;
