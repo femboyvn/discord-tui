@@ -6,3 +6,4 @@ pub mod mock;
 pub mod models;
 pub mod storage;
 pub mod ui;
+pub mod voice;

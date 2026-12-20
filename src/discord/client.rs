@@ -13,10 +13,22 @@ pub struct DiscordService {
 }
 
 impl DiscordService {
-    pub fn spawn(token: String, events: mpsc::Sender<AppEvent>) -> Self {
+    pub fn spawn(
+        token: String,
+        events: mpsc::Sender<AppEvent>,
+        #[cfg(feature = "voice")] voice: Option<crate::voice::VoiceBridge>,
+    ) -> Self {
         let (commands, rx) = mpsc::channel(128);
         let handle = tokio::spawn(async move {
-            if let Err(error) = run(token, events.clone(), rx).await {
+            if let Err(error) = run(
+                token,
+                events.clone(),
+                rx,
+                #[cfg(feature = "voice")]
+                voice,
+            )
+            .await
+            {
                 let _ = events.send(AppEvent::Fatal(error)).await;
             }
         });
@@ -69,6 +81,7 @@ async fn run(
     token: String,
     events: mpsc::Sender<AppEvent>,
     commands: mpsc::Receiver<Command>,
+    #[cfg(feature = "voice")] voice: Option<crate::voice::VoiceBridge>,
 ) -> Result<(), &'static str> {
     let http = bot_http(&token)?;
     drop(token);
@@ -89,11 +102,24 @@ async fn run(
     }
     tracing::info!(target:"discord_tui","Bot authenticated");
     let handler = Gateway {
+        #[cfg(feature = "voice")]
+        voice: voice.clone(),
         events: events.clone(),
         bot,
     };
     let builder = ClientBuilder::new_with_http(http, intents()).event_handler(handler);
+    #[cfg(feature = "voice")]
+    let builder = if let Some(voice) = &voice {
+        use songbird::SerenityInit;
+        builder.register_songbird_with(voice.manager.clone())
+    } else {
+        builder
+    };
     let mut client = builder.await.map_err(classify)?;
+    #[cfg(feature = "voice")]
+    if let Some(v) = &voice {
+        v.bind(&client, bot);
+    }
     let rest = Rest {
         http: client.http.clone(),
         cache: client.cache.clone(),

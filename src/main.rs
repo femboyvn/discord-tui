@@ -20,6 +20,20 @@ use terminal::Session;
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if cli.list_audio_devices {
+        let list = discord_tui::voice::DeviceList::available();
+        let theme = Theme::detect();
+        for (kind, devices) in [("Inputs", list.inputs), ("Outputs", list.outputs)] {
+            println!("{kind}");
+            if devices.is_empty() {
+                println!("  (none available)");
+            }
+            for device in devices {
+                println!("  {}", theme.clean(&device));
+            }
+        }
+        return Ok(());
+    }
     let config = Config::load(cli.config.as_deref())?;
     #[cfg(unix)]
     let shutdown = {
@@ -52,13 +66,22 @@ async fn main() -> Result<()> {
 async fn run(cli: Cli, config: Config) -> Result<()> {
     let mut terminal = Session::open(config.ui.mouse)?;
     let (events, mut incoming) = tokio::sync::mpsc::channel(512);
+    let voice_disabled = cli.no_voice || (!cfg!(feature = "voice") && !cli.demo);
+    #[cfg(feature = "voice")]
+    let mut voice = (!cli.demo && !voice_disabled && config.voice.enabled)
+        .then(|| discord_tui::voice::VoiceService::spawn(events.clone()));
     let discord = if cli.demo {
         None
     } else {
         let Some(token) = terminal.token().await? else {
             return Ok(());
         };
-        Some(DiscordService::spawn(token, events.clone()))
+        Some(DiscordService::spawn(
+            token,
+            events.clone(),
+            #[cfg(feature = "voice")]
+            voice.as_ref().map(|service| service.bridge()),
+        ))
     };
     let storage = (!cli.demo).then(|| {
         discord_tui::storage::StorageService::spawn(
@@ -76,9 +99,9 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
     };
     app.config = config;
     let theme = Theme::detect();
-    if cli.no_voice {
-        app.config.voice.enabled = false;
-    }
+    app.voice_disabled = voice_disabled;
+    app.capabilities.keyboard = terminal.keyboard_release();
+    let mut demo_tick = 0u64;
     let mut out = VecDeque::new();
     out.extend(app.start_at(
         cli.guild.map(|id| id.get().into()),
@@ -113,7 +136,19 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
                     stdout.flush()?;
                     app.status = format!("Requested clipboard copy · {user}");
                 }
-                _ => {}
+                Effect::Voice(cmd) if cli.demo => {
+                    for event in mock::voice(&app, cmd) {
+                        out.extend(app.observe(event));
+                    }
+                }
+                #[cfg(feature = "voice")]
+                Effect::Voice(cmd) => {
+                    if let Some(service) = &mut voice {
+                        service.submit(cmd);
+                    }
+                }
+                #[cfg(not(feature = "voice"))]
+                Effect::Voice(_) => app.status = "Voice unavailable in this build".into(),
             }
         }
         if redraw {
@@ -135,11 +170,20 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
             }
             _=tick.tick()=>{
                 redraw=app.tick() || terminal.screen.size()?!=last_size;
+                if cli.demo && app.call.connected {
+                    demo_tick=demo_tick.wrapping_add(1);
+                    mock::activity(&mut app,demo_tick);
+                    redraw=true;
+                }
             }
         }
     }
     drop(terminal);
     drop(incoming);
+    #[cfg(feature = "voice")]
+    if let Some(service) = voice {
+        service.shutdown().await;
+    }
     if let Some(s) = storage {
         s.shutdown().await;
     }

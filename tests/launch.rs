@@ -65,3 +65,15 @@ fn redirected_input_never_prompts_for_a_secret() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("terminal"));
     assert!(out.stdout.is_empty());
 }
+
+#[test]
+fn device_listing_needs_neither_login_nor_terminal() {
+    let out = run(&["--list-audio-devices"]);
+    assert!(out.status.success());
+    let screen = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        screen.contains("Inputs") && screen.contains("Outputs"),
+        "{screen}"
+    );
+    assert!(!screen.contains('\x1b'));
+}

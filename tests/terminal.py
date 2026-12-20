@@ -15,7 +15,8 @@ BINARY = sys.argv.pop(1) if len(sys.argv) > 1 else "target/debug/discord-tui"
 
 
 class TerminalTest(unittest.TestCase):
-    def start(self, *args, invalid_token=False):
+    def start(self, *args, invalid_token=False, enhanced=False):
+        self.enhanced = enhanced
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
@@ -56,7 +57,7 @@ class TerminalTest(unittest.TestCase):
             if select.select([self.master], [], [], 0.1)[0]:
                 chunk = os.read(self.master, 65536)
                 if b"\x1b[?u" in chunk:
-                    os.write(self.master, b"\x1b[?1;2c")
+                    os.write(self.master, (b"\x1b[?0u" if self.enhanced else b"") + b"\x1b[?1;2c")
                 self.output += chunk
 
     def finish(self, success=True):
@@ -92,6 +93,53 @@ class TerminalTest(unittest.TestCase):
     def test_demo_opens_a_conversation(self):
         self.start("--demo")
         self.wait(b"general")
+        os.write(self.master, b"\x03")
+        self.finish()
+
+    def join_voice(self, enhanced=False):
+        self.start("--demo", "--guild", "1", "--channel", "108", enhanced=enhanced)
+        self.wait(b"Lounge")
+        os.write(self.master, b"\x1b[Z\r")
+        self.wait(b"Voice connected")
+
+    def test_enhanced_release_and_focus_loss(self):
+        self.join_voice(enhanced=True)
+        self.assertIn(b"\x1b[>3u", self.output)
+        os.write(self.master, b"\x1b[O\x1b[I\x1b[15~\x1b[19;1:1~")
+        self.wait(b"Speaking")
+        self.output = b""
+        os.write(self.master, b"\x1b[19;1:3~")
+        self.wait(b"Talk")
+        self.output = b""
+        os.write(self.master, b"\x1b[19;1:1~")
+        self.wait(b"Speaking")
+        self.output = b""
+        os.write(self.master, b"\x1b[O")
+        self.wait(b"Muted")
+        os.write(self.master, b"\x03")
+        self.finish()
+        self.assertIn(b"\x1b[<1u", self.output)
+
+    def test_button_release_outside_and_disabled_keyboard(self):
+        self.join_voice()
+        os.write(self.master, b"\x1b[O\x1b[I\x1b[<0;14;28m\x1b[15~\x1b[19~")
+        self.wait(b"Hold unavailable")
+        self.assertNotIn(b"Speaking", self.output)
+        os.write(self.master, b"\x1b[<0;14;28M")
+        self.wait(b"Speaking")
+        self.output = b""
+        os.write(self.master, b"\x1b[<0;95;8m")
+        self.wait(b"Talk")
+        os.write(self.master, b"\x03")
+        self.finish()
+
+    def test_voice_unavailable_still_allows_chat(self):
+        self.start("--demo", "--no-voice")
+        self.wait(b"general")
+        os.write(self.master, b"\x1b[20~")
+        self.wait(b"Voice disabled")
+        os.write(self.master, b"iStill online\r")
+        self.wait(b"Still")
         os.write(self.master, b"\x03")
         self.finish()
 

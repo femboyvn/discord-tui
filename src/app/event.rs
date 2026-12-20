@@ -1,4 +1,4 @@
-use super::{Moderation, VoiceAction};
+use super::Moderation;
 use crate::models::*;
 
 pub enum Command {
@@ -29,10 +29,11 @@ pub enum Effect {
     Discord(Command),
     Copy(UserId),
     Storage(crate::storage::StorageCommand),
-    Voice(VoiceAction),
+    Voice(crate::voice::VoiceCommand),
 }
 
 pub enum AppEvent {
+    Voice(crate::voice::VoiceEvent),
     Authenticated(User),
     Connected(bool),
     GuildLoaded(Box<Guild>, Vec<Room>),

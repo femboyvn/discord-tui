@@ -2,13 +2,14 @@ use super::*;
 use crate::app::Dialog;
 
 impl Canvas<'_, '_> {
-    fn modal(&mut self, area: Rect, width: u16, height: u16, title: &str) -> Rect {
+    pub(super) fn modal(&mut self, area: Rect, width: u16, height: u16, title: &str) -> Rect {
         let t = self.t;
         let w = width.min(area.width - 4);
         let h = height.min(area.height - 2);
         let r = region(area, (area.width - w) / 2, (area.height - h) / 2, w, h);
         self.view.regions.clear();
         self.hit(area, Hit::Backdrop);
+        self.hit(r, Hit::Modal);
         self.fill(
             region(area, r.x - area.x + 1, r.y - area.y + 1, w, h),
             t.rail,
@@ -26,9 +27,15 @@ impl Canvas<'_, '_> {
         r
     }
 
-    pub(super) fn dialog(&mut self, area: Rect, dialog: &Dialog) {
+    pub(super) fn dialog(&mut self, area: Rect, dialog: &Dialog, app: &AppState) {
         let t = self.t;
         match dialog {
+            Dialog::Audio(panel) => self.audio_settings(area, app, panel),
+            Dialog::Volume { user, name } => self.volume(
+                area,
+                name,
+                app.call.volumes.get(user).copied().unwrap_or(100),
+            ),
             Dialog::List {
                 title,
                 subtitle,

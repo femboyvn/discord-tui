@@ -41,6 +41,11 @@ pub enum Query {
 }
 
 pub enum Dialog {
+    Audio(Box<AudioSettings>),
+    Volume {
+        user: UserId,
+        name: String,
+    },
     List {
         title: String,
         subtitle: String,
@@ -90,6 +95,9 @@ impl AppState {
                     None
                 };
                 match d {
+                    Dialog::Audio(_) | Dialog::Volume { .. } => {
+                        return self.settings_action(action);
+                    }
                     Dialog::Confirm { yes, .. } => {
                         return self.dispatch(Action::Confirm(pick.map_or(*yes, |i| i == 0)));
                     }
@@ -452,7 +460,9 @@ impl AppState {
                     Item::new("Move Participant", Action::Move(target))
                         .when(!self.moves(target).is_empty()),
                 );
-                if self.call.channel == Some(v.channel) {
+                if self.call.channel == Some(v.channel)
+                    && !self.me.as_ref().is_some_and(|me| me.id == user)
+                {
                     items.push(Item::new(
                         "Playback volume",
                         Action::Voice(VoiceAction::Volume(user)),

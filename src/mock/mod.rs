@@ -1,5 +1,6 @@
 //! Entirely synthetic. No environment credentials, files, devices or HTTP.
 mod service;
+mod voice;
 use crate::{
     app::{AppState, NavRow},
     config::Config,
@@ -8,6 +9,7 @@ use crate::{
 use chrono::{TimeZone, Utc};
 pub use service::respond;
 use std::collections::HashMap;
+pub use voice::{activity, voice};
 
 pub const GENERAL: ChannelId = ChannelId::new(101);
 pub const VOICE: ChannelId = ChannelId::new(108);

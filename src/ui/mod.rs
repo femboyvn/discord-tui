@@ -3,6 +3,7 @@ mod dialogs;
 mod layout;
 mod markdown;
 mod panels;
+mod settings;
 mod theme;
 
 use crate::{
@@ -53,6 +54,7 @@ pub enum Hit {
     Option(usize),
     Slider(usize, u8),
     Backdrop,
+    Modal,
 }
 
 #[derive(Default)]
@@ -156,7 +158,7 @@ pub fn draw(f: &mut Frame<'_>, app: &AppState, theme: Theme) -> View {
     canvas.members(l.members, app);
     canvas.status(l.status, app);
     if let Some(dialog) = &app.dialog {
-        canvas.dialog(area, dialog);
+        canvas.dialog(area, dialog, app);
     }
     canvas.view
 }

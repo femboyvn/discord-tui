@@ -21,11 +21,28 @@ impl AppState {
         if !matches!(action, Action::Hold(..) | Action::Focused(_)) {
             self.status.clear();
         }
+        if matches!(self.dialog, Some(Dialog::Audio(_) | Dialog::Volume { .. }))
+            && matches!(
+                action,
+                Action::Activate
+                    | Action::Back
+                    | Action::Escape
+                    | Action::Choose(_)
+                    | Action::Step(_)
+                    | Action::Horizontal(_)
+                    | Action::Adjust(..)
+            )
+        {
+            return self.settings_action(action);
+        }
         match action {
-            Action::Quit => self.quit = true,
-            Action::Focused(false) | Action::Hold(_, false) => self.call.transmitting = false,
-            Action::Focused(true) | Action::Hold(_, true) => {}
-            Action::Voice(v) => effects.push(Effect::Voice(v)),
+            Action::Quit => {
+                self.silence(true);
+                self.quit = true;
+            }
+            Action::Focused(focused) => return self.focus_changed(focused),
+            Action::Hold(source, pressed) => return self.hold(source, pressed),
+            Action::Voice(v) => return self.voice(v),
             Action::ChangeFocus(reverse) => {
                 let panels = if self.guild.is_some() {
                     &[Focus::Servers, Focus::Channels, Focus::Chat, Focus::Members][..]

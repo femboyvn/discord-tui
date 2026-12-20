@@ -7,6 +7,7 @@ impl AppState {
         use AppEvent::*;
         let mut out = vec![];
         match event {
+            Voice(ev) => self.voice_event(ev),
             Authenticated(user) => {
                 if !user.bot {
                     self.quit = true;
@@ -40,9 +41,11 @@ impl AppState {
                     }
                 } else {
                     self.status = "Reconnecting… · drafts kept".into();
-                    self.call.transmitting = false;
-                    self.call.unmuted = false;
+                    self.silence(true);
                     self.call.connected = false;
+                    if self.call.channel.is_some() {
+                        out.push(self.sync());
+                    }
                 }
             }
             GuildLoaded(g, rooms) => self.load_guild(*g, rooms, true, &mut out),
@@ -109,6 +112,16 @@ impl AppState {
                         g.voice.insert(id, v);
                     } else {
                         g.voice.remove(&id);
+                    }
+                }
+                if self.call.guild == Some(gid)
+                    && self.me.as_ref().is_some_and(|me| me.id == id)
+                    && self.call.connected
+                {
+                    if voice.is_none_or(|v| Some(v.channel) != self.call.channel) {
+                        out.extend(self.voice(VoiceAction::Disconnect));
+                    } else if self.call.unmuted && !self.can_speak() {
+                        out.extend(self.voice(VoiceAction::Mute));
                     }
                 }
             }
@@ -294,6 +307,18 @@ impl AppState {
                 self.status = format!("{} · done", request.kind.label());
             }
             Notice(msg) => self.status = msg.into(),
+        }
+        if self.active_test.is_some() && !matches!(self.dialog, Some(Dialog::Audio(_))) {
+            self.stop_test(&mut out);
+        }
+        if let Some(id) = self.call.channel {
+            if self.rooms.get(&id).is_none_or(|r| {
+                !r.kind.voice() || !r.permissions.connect() || !r.permissions.view_channel()
+            }) {
+                out.extend(self.voice(VoiceAction::Disconnect));
+            } else if self.call.unmuted && !self.can_speak() {
+                out.extend(self.voice(VoiceAction::Mute));
+            }
         }
         out
     }

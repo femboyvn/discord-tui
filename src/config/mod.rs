@@ -86,9 +86,10 @@ impl Default for Chat {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InputMode {
+    #[default]
     PushToTalk,
     OpenMicrophone,
 }

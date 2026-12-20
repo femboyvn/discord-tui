@@ -8,6 +8,25 @@ use crossterm::event::{
 };
 
 pub fn handle(state: &mut AppState, view: &View, event: Event) -> Vec<Effect> {
+    // Mouse reporting is an opt-in protocol with no portable probe. Enable
+    // hold only after a real left-button release has reached this terminal.
+    if let Event::Mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        ..
+    }) = &event
+    {
+        state.capabilities.mouse = state.config.ui.mouse;
+    }
+    #[cfg(windows)]
+    if matches!(
+        event,
+        Event::Key(KeyEvent {
+            kind: KeyEventKind::Release,
+            ..
+        })
+    ) {
+        state.capabilities.keyboard = true;
+    }
     let action = match event {
         Event::FocusLost => Some(Action::Focused(false)),
         Event::FocusGained => Some(Action::Focused(true)),
@@ -193,6 +212,7 @@ fn mouse(app: &AppState, view: &View, m: MouseEvent) -> Option<Action> {
         Hit::Panel(focus) => Some(Action::Focus(*focus)),
         Hit::Reaction(id, emoji) => Some(Action::Reaction(*id, emoji.clone())),
         Hit::Option(index) => Some(Action::Choose(*index)),
+        Hit::Modal => None,
         Hit::Backdrop => Some(Action::Back),
         Hit::Control(control) => Some(match control {
             Control::Channels => Action::ToggleChannels,

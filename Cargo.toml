@@ -6,7 +6,7 @@ description = "Terminal client for an organization's official Discord bot"
 
 [features]
 default = ["voice"]
-voice = ["dep:cpal", "dep:rubato", "dep:ringbuf", "dep:songbird"]
+voice = ["dep:cpal", "dep:rubato", "dep:ringbuf", "dep:songbird", "dep:symphonia"]
 
 [dependencies]
 anyhow = "1"
@@ -25,6 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serenity = { version = "0.12", default-features = false, features = ["builder", "cache", "chrono", "client", "gateway", "http", "model", "rustls_backend", "utils"] }
 songbird = { version = "=0.6.1", features = ["receive"], optional = true }
+symphonia = { version = "0.5", default-features = false, features = ["pcm"], optional = true }
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "signal"] }

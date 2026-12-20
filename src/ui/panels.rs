@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::Hold;
 
 impl Canvas<'_, '_> {
     pub(super) fn servers(&mut self, r: Rect, app: &AppState) {
@@ -98,7 +99,7 @@ impl Canvas<'_, '_> {
                         "[D]"
                     } else if v.is_some_and(|p| p.muted || p.suppressed) {
                         "[M]"
-                    } else if app.call.speaking.contains(&id) {
+                    } else if app.speaking(id) {
                         ")))"
                     } else {
                         ""
@@ -223,20 +224,27 @@ impl Canvas<'_, '_> {
     fn voice_panel(&mut self, r: Rect, app: &AppState) {
         let t = self.t;
         self.fill(r, t.rail);
+        let latency = app
+            .call
+            .latency
+            .map(|ms| format!("GW {ms}ms"))
+            .unwrap_or_default();
+        let x = r.width.saturating_sub(latency.len() as u16 + 1);
+        let status = if !app.call.connected {
+            "Connecting…"
+        } else if x > 16 {
+            "Voice connected"
+        } else {
+            "Connected"
+        };
         self.bold(
-            inset(row(r, 0), 1),
-            if app.call.connected {
-                "Voice connected"
-            } else {
-                "Connecting…"
-            },
-            t.good,
+            region(r, 1, 0, x.saturating_sub(2), 1),
+            status,
+            if app.call.connected { t.good } else { t.idle },
         );
-        if let Some(ms) = app.call.latency {
-            self.text(region(r, r.width - 6, 0, 6, 1), &format!("{ms}ms"), t.muted);
-        }
+        self.text(region(r, x, 0, r.width, 1), &latency, t.muted);
         if let Some(room) = app.call.channel.and_then(|id| app.rooms.get(&id)) {
-            self.text(region(r, 1, 1, r.width - 5, 1), &room.name, t.text);
+            self.text(region(r, 1, 1, r.width - 7, 1), &room.name, t.text);
         }
         self.button(
             region(r, r.width - 5, 1, 4, 1),
@@ -245,23 +253,47 @@ impl Canvas<'_, '_> {
             t.rail,
             Control::Disconnect,
         );
+        let mouse = app.can_hold(Hold::Mouse);
+        let key = app.can_hold(Hold::Key);
+        let (label, color) = if app.call.transmitting {
+            ("Speaking", t.good)
+        } else if !app.can_speak() {
+            ("Listen only", t.input)
+        } else if !app.capabilities.focus || !app.focused {
+            ("Check focus", t.input)
+        } else if app.call.mode == crate::config::InputMode::OpenMicrophone {
+            ("Open mic · F5", t.input)
+        } else if mouse {
+            ("Hold to Talk", t.accent)
+        } else if key {
+            ("F8 Talk", t.input)
+        } else if app.config.ui.mouse {
+            ("Click to enable", t.input)
+        } else {
+            ("Hold unavailable", t.input)
+        };
         self.button(
             inset(row(r, 2), 1),
-            if app.call.transmitting {
-                "Speaking"
+            label,
+            if color == t.input {
+                t.muted
             } else {
-                "Hold to Talk"
+                Color::White
             },
-            Color::White,
-            if app.call.transmitting {
-                t.good
-            } else {
-                t.accent
-            },
+            color,
             Control::Talk,
         );
-        let n = usize::from(app.call.level) * usize::from(r.width - 2) / 100;
-        self.text(inset(row(r, 3), 1), &"|".repeat(n), t.good);
+        let bar = region(r, 1, 3, r.width - 2, 1);
+        self.text(bar, "IN", t.muted);
+        let n = usize::from(app.call.level) * usize::from(bar.width - 3) / 100;
+        self.text(region(bar, 3, 0, bar.width - 3, 1), &"|".repeat(n), t.good);
+        self.button(
+            inset(row(r, 4), 1),
+            "F9  Voice & Audio",
+            t.link,
+            t.rail,
+            Control::VoiceSettings,
+        );
     }
 
     pub(super) fn members(&mut self, r: Rect, app: &AppState) {
@@ -301,7 +333,7 @@ impl Canvas<'_, '_> {
                     self.text(region(line, 2, 0, 1, 1), symbol, c);
                     let suffix = if m.user.bot {
                         " APP"
-                    } else if app.call.speaking.contains(id) {
+                    } else if app.speaking(*id) {
                         " )))"
                     } else {
                         ""

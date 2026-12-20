@@ -9,6 +9,8 @@ use tokio::sync::mpsc::Sender;
 pub(super) struct Gateway {
     pub events: Sender<Event>,
     pub bot: UserId,
+    #[cfg(feature = "voice")]
+    pub voice: Option<crate::voice::VoiceBridge>,
 }
 
 impl Gateway {
@@ -19,6 +21,10 @@ impl Gateway {
     async fn catalog(&self, ctx: &Context, id: GuildId) {
         let snapshot = ctx.cache.guild(id).map(|g| convert::catalog(&g, self.bot));
         if let Some((g, rooms)) = snapshot {
+            #[cfg(feature = "voice")]
+            if let Some(v) = &self.voice {
+                v.permissions(id, &rooms);
+            }
             self.emit(Event::Catalog(Box::new(g), rooms)).await;
         }
     }
@@ -46,13 +52,25 @@ impl EventHandler for Gateway {
             return;
         }
         self.emit(Event::Connected(true)).await;
+        #[cfg(feature = "voice")]
+        if let Some(v) = &self.voice {
+            v.gateway(true);
+        }
     }
     async fn resume(&self, _: Context, _: ResumedEvent) {
         self.emit(Event::Connected(true)).await;
+        #[cfg(feature = "voice")]
+        if let Some(v) = &self.voice {
+            v.gateway(true);
+        }
     }
 
     async fn shard_stage_update(&self, _: Context, event: ShardStageUpdateEvent) {
         if event.old == ConnectionStage::Connected && event.new != ConnectionStage::Connected {
+            #[cfg(feature = "voice")]
+            if let Some(v) = &self.voice {
+                v.gateway(false);
+            }
             self.emit(Event::Connected(false)).await;
         }
     }
@@ -66,6 +84,10 @@ impl EventHandler for Gateway {
         }
         let incomplete = guild.members.len() < guild.member_count as usize;
         let (guild, rooms) = convert::snapshot(&guild, self.bot);
+        #[cfg(feature = "voice")]
+        if let Some(v) = &self.voice {
+            v.permissions(id, &rooms);
+        }
         self.emit(Event::GuildLoaded(Box::new(guild), rooms)).await;
         if incomplete {
             ctx.shard
@@ -74,6 +96,10 @@ impl EventHandler for Gateway {
     }
 
     async fn guild_delete(&self, _: Context, g: UnavailableGuild, _: Option<Guild>) {
+        #[cfg(feature = "voice")]
+        if let Some(v) = &self.voice {
+            v.permissions(g.id, &[]);
+        }
         self.emit(Event::GuildRemoved(g.id)).await;
     }
 
@@ -149,7 +175,14 @@ impl EventHandler for Gateway {
 
     async fn voice_state_update(&self, _: Context, _: Option<VoiceState>, v: VoiceState) {
         if let Some(gid) = v.guild_id {
-            self.emit(Event::Participant(gid, v.user_id, convert::participant(&v)))
+            let participant = convert::participant(&v);
+            #[cfg(feature = "voice")]
+            if v.user_id == self.bot
+                && let Some(bridge) = &self.voice
+            {
+                bridge.participant(gid, participant);
+            }
+            self.emit(Event::Participant(gid, v.user_id, participant))
                 .await;
         }
     }

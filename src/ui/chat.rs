@@ -194,6 +194,14 @@ impl Canvas<'_, '_> {
                 );
             } else if let Some((name, _)) = chat.typing.values().next() {
                 self.text(detail, &format!("{name} is typing…"), t.muted);
+            } else if room.kind.voice() && app.call.channel == Some(room.id) {
+                self.button(
+                    detail,
+                    "F9  Voice & Audio",
+                    t.link,
+                    t.chat,
+                    Control::VoiceSettings,
+                );
             } else if room.kind.voice() {
                 self.button(
                     detail,
@@ -237,6 +245,8 @@ impl Canvas<'_, '_> {
         let t = self.t;
         self.fill(r, t.rail);
         let active = app.call.channel.is_some();
+        let key = app.can_hold(crate::app::Hold::Key);
+        let mouse = app.can_hold(crate::app::Hold::Mouse);
         let mut x = 0;
         for (label, c, button) in [
             ("F2", t.text, Control::Settings),
@@ -256,11 +266,23 @@ impl Canvas<'_, '_> {
             ),
             ("F7 Leave", t.text, Control::Disconnect),
             (
-                "F8 Talk",
+                if app.call.transmitting {
+                    "Speaking"
+                } else if key {
+                    "F8 Talk"
+                } else if mouse {
+                    "Hold"
+                } else if app.call.mode == crate::config::InputMode::OpenMicrophone {
+                    "Open mic"
+                } else {
+                    "Talk off"
+                },
                 if app.call.transmitting {
                     t.good
-                } else {
+                } else if key || mouse {
                     t.link
+                } else {
+                    t.muted
                 },
                 Control::Talk,
             ),
@@ -271,7 +293,11 @@ impl Canvas<'_, '_> {
             x += w;
         }
         if active && let Some(room) = app.call.channel.and_then(|id| app.rooms.get(&id)) {
-            self.text(region(r, x, 0, r.width - x, 1), &room.name, t.good);
+            self.text(
+                region(r, x, 0, r.width.saturating_sub(x), 1),
+                &room.name,
+                t.good,
+            );
         }
     }
 
