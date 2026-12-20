@@ -1,6 +1,6 @@
 use super::*;
 use crate::models::*;
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 impl AppState {
     pub fn start_at(&mut self, guild: Option<GuildId>, channel: Option<ChannelId>) -> Vec<Effect> {
@@ -32,6 +32,8 @@ impl AppState {
             }
         } else if self.channel.is_none() && self.guild.is_none() && self.guilds.len() == 1 {
             self.select_server(Some(guild), out);
+        } else {
+            return;
         }
         if self.channel.is_some() {
             self.focus = Focus::Chat;
@@ -59,17 +61,51 @@ impl AppState {
             guild.index_members();
         }
         self.guilds.insert(gid, guild);
-        let ids: HashSet<_> = rooms.iter().map(|r| r.id).collect();
-        let removed: Vec<_> = self
-            .rooms
-            .values()
-            .filter(|r| r.guild == Some(gid) && !ids.contains(&r.id))
-            .map(|r| r.id)
+        let mut fresh: HashMap<_, _> = rooms
+            .into_iter()
+            .filter(|r| r.guild == Some(gid))
+            .map(|r| (r.id, r))
             .collect();
+        let mut removed = vec![];
+        for old in self.rooms.values().filter(|r| r.guild == Some(gid)) {
+            if !fresh.contains_key(&old.id)
+                && old.kind == Kind::Thread
+                && (!replace_members || old.archived)
+                && let Some(parent) = old.parent.and_then(|p| fresh.get(&p))
+            {
+                let mut thread = old.clone();
+                if thread.inherit(parent) {
+                    fresh.insert(thread.id, thread);
+                }
+            }
+            let Some(next) = fresh.get(&old.id) else {
+                removed.push(old.id);
+                continue;
+            };
+            if old.history() && !next.history() || old.chat_access() && !next.chat_access() {
+                // Discard no-longer-readable history including search results.
+                // Keep unsent text scoped to this conversation.
+                if let Some(chat) = self.chats.get_mut(&old.id) {
+                    let mut draft = chat
+                        .suspended
+                        .take()
+                        .unwrap_or_else(|| std::mem::take(&mut chat.draft));
+                    draft.reply = None;
+                    *chat = Timeline {
+                        draft,
+                        ..Timeline::default()
+                    };
+                }
+                if self.channel == Some(old.id) {
+                    self.dialog = None;
+                    self.focus = Focus::Chat;
+                }
+            }
+        }
         for id in removed {
             self.remove_room(id);
         }
-        self.rooms.extend(rooms.into_iter().map(|r| (r.id, r)));
+        self.rooms.extend(fresh);
         if new {
             self.try_start(gid, out);
         }
@@ -78,6 +114,16 @@ impl AppState {
         }
         let index = self.servers().position(|g| g == self.guild).unwrap_or(0);
         self.server_index = index;
+    }
+
+    pub(super) fn upsert_thread(&mut self, mut room: Room) -> bool {
+        if let Some(parent) = room.parent.and_then(|p| self.rooms.get(&p))
+            && room.inherit(parent)
+        {
+            self.rooms.insert(room.id, room);
+            return true;
+        }
+        false
     }
 
     pub(super) fn remove_room(&mut self, id: ChannelId) {

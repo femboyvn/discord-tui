@@ -70,6 +70,8 @@ pub fn room(c: &api::GuildChannel, permissions: Permissions) -> Option<Room> {
         parent: c.parent_id,
         recipient: None,
         topic: c.topic.clone().unwrap_or_default(),
+        private_membership: (c.kind == C::PrivateThread)
+            .then_some(c.member.is_some() || !permissions.manage_threads()),
         archived: c.thread_metadata.as_ref().is_some_and(|m| m.archived),
         locked: c.thread_metadata.as_ref().is_some_and(|m| m.locked),
         limit: c.user_limit.unwrap_or(0),
@@ -127,14 +129,17 @@ pub fn catalog(g: &api::Guild, bot: UserId) -> (Guild, Vec<Room>) {
     let rooms = g
         .channels
         .values()
-        .chain(&g.threads)
         .filter_map(|c| visible_room(g, bot, c))
         .collect();
     (guild, rooms)
 }
 
 pub fn snapshot(g: &api::Guild, bot: UserId) -> (Guild, Vec<Room>) {
-    let (mut guild, rooms) = catalog(g, bot);
+    let (mut guild, mut rooms) = catalog(g, bot);
+    // GuildCreate supplies an initial active-thread set. Serenity does not
+    // update this set for ThreadListSync, so subsequent catalogs only carry
+    // parent channels. Thread events own the incremental thread set.
+    rooms.extend(g.threads.iter().filter_map(|c| visible_room(g, bot, c)));
     guild.members = g.members.iter().map(|(&id, m)| (id, member(m))).collect();
     guild.presence = g
         .presences

@@ -26,9 +26,7 @@ impl AppState {
                     self.status.clear();
                     if reconnect
                         && let Some(channel) = self.channel
-                        && self
-                            .room()
-                            .is_some_and(|r| r.permissions.read_message_history())
+                        && self.room().is_some_and(|r| r.history())
                         && let Some(chat) = self.chats.get_mut(&channel)
                         && !chat.loading
                     {
@@ -52,6 +50,20 @@ impl AppState {
             Catalog(g, rooms) => self.load_guild(*g, rooms, false, &mut out),
             GuildRemoved(id) => self.remove_guild(id),
             RoomRemoved(id) => self.remove_room(id),
+            ThreadChanged(room) => {
+                self.upsert_thread(room);
+            }
+            ThreadMembership(gid, id, joined) => {
+                if let Some(room) = self.rooms.get_mut(&id)
+                    && room.guild == Some(gid)
+                    && room.private_membership.is_some()
+                {
+                    room.private_membership = Some(joined);
+                    if !joined && !room.permissions.manage_threads() {
+                        self.remove_room(id);
+                    }
+                }
+            }
             Threads(gid, parents, rooms) => {
                 let ids: std::collections::HashSet<_> = rooms.iter().map(|r| r.id).collect();
                 let removed: Vec<_> = self
@@ -71,7 +83,9 @@ impl AppState {
                 for id in removed {
                     self.remove_room(id);
                 }
-                self.rooms.extend(rooms.into_iter().map(|r| (r.id, r)));
+                for room in rooms.into_iter().filter(|r| r.guild == Some(gid)) {
+                    self.upsert_thread(room);
+                }
             }
             Members {
                 guild,
@@ -135,7 +149,11 @@ impl AppState {
             Incoming(msg) => {
                 let id = msg.id;
                 let own = self.me.as_ref().is_some_and(|u| u.id == msg.author.id);
-                if self.rooms.contains_key(&msg.channel) {
+                if self
+                    .rooms
+                    .get(&msg.channel)
+                    .is_some_and(|r| r.chat_access())
+                {
                     let chat = self.chats.entry(msg.channel).or_default();
                     if !chat.deleted.contains(&id) && !chat.messages.contains_key(&id) {
                         chat.typing.remove(&msg.author.id);
@@ -240,7 +258,9 @@ impl AppState {
                 messages,
                 more,
             } => {
-                if let Some(chat) = self.chats.get_mut(&channel) {
+                if self.rooms.get(&channel).is_some_and(|r| r.history())
+                    && let Some(chat) = self.chats.get_mut(&channel)
+                {
                     for msg in messages {
                         if msg.channel == channel && !chat.deleted.contains(&msg.id) {
                             chat.messages.entry(msg.id).or_insert(msg);
@@ -276,18 +296,35 @@ impl AppState {
             }
             OpenDm(room) => {
                 let id = room.id;
-                self.discover(room, &mut out);
-                self.open(id, &mut out);
-            }
-            Archived(rooms) => {
-                let mut items = vec![];
-                for room in rooms {
-                    if room.guild.is_some_and(|id| self.guilds.contains_key(&id)) {
-                        items.push(Item::new(room.label(), Action::Open(room.id)));
-                        self.rooms.insert(room.id, room);
+                let requested = self.opening_dm.is_some() && self.opening_dm == room.recipient;
+                if !self.forgotten.contains(&id) || requested {
+                    self.discover(room, &mut out);
+                    if requested {
+                        self.opening_dm = None;
+                        self.open(id, &mut out);
                     }
                 }
-                if self.dialog.is_none() {
+            }
+            Archived(parent, rooms) => {
+                let mut items = vec![];
+                let requested = self.archive_parent == Some(parent);
+                if requested {
+                    self.archive_parent = None;
+                }
+                for room in rooms {
+                    let item = Item::new(room.label(), Action::Open(room.id));
+                    if room.parent == Some(parent)
+                        && self
+                            .rooms
+                            .get(&parent)
+                            .is_some_and(|r| r.permissions.read_message_history())
+                        && !self.rooms.get(&room.id).is_some_and(|r| !r.archived)
+                        && self.upsert_thread(room)
+                    {
+                        items.push(item);
+                    }
+                }
+                if requested && self.dialog.is_none() {
                     self.list(
                         "Archived threads",
                         "Select a thread to read its history",

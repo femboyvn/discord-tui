@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 
 impl Draft {
-    pub(super) fn change(&mut self, edit: Edit, limit: usize) {
+    pub(super) fn change(&mut self, edit: Edit, limit: usize) -> bool {
         // Byte offsets always point at UTF-8 boundaries. Use grapheme clusters
         // when moving and erasing so combining marks stay with their base.
         let text = &mut self.text;
@@ -37,7 +37,7 @@ impl Draft {
                 } else if matches!(edit, Edit::Down) && end() < text.len() {
                     end() + 1
                 } else {
-                    return;
+                    return true;
                 };
                 let n = text[first..cursor].graphemes(true).count();
                 self.cursor = target
@@ -55,7 +55,7 @@ impl Draft {
                 let mut value = String::new();
                 for ch in s.chars().filter(|c| *c == '\n' || !c.is_control()) {
                     if ch.len_utf16() > available {
-                        break;
+                        return false;
                     }
                     available -= ch.len_utf16();
                     value.push(ch);
@@ -64,6 +64,7 @@ impl Draft {
                 self.cursor += value.len();
             }
         }
+        true
     }
 }
 
@@ -71,7 +72,11 @@ impl AppState {
     pub(super) fn compose(&mut self, action: Action) -> Option<Effect> {
         let room = self.room()?;
         let channel = room.id;
-        if !room.writable() && !matches!(action, Action::EditOwn) {
+        let editing = matches!(action, Action::EditOwn)
+            || self.chat().is_some_and(|c| c.draft.edit.is_some());
+        let replying =
+            matches!(action, Action::Reply) || self.chat().is_some_and(|c| c.draft.reply.is_some());
+        if !room.writable() || (editing && !room.editable()) || (replying && !room.can_reply()) {
             self.status = "Read-only conversation".into();
             return None;
         }
@@ -79,7 +84,10 @@ impl AppState {
         match action {
             Action::Input(edit) => {
                 let typed = matches!(edit, Edit::Insert(_));
-                chat.draft.change(edit, 2000);
+                if !chat.draft.change(edit, 2000) {
+                    self.status = "Message limit is 2000 UTF-16 units · input unchanged".into();
+                    return None;
+                }
                 if typed
                     && !self.demo
                     && self.connected

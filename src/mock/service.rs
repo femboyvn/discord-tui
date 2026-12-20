@@ -75,7 +75,7 @@ pub fn respond(app: &AppState, cmd: Command) -> Vec<AppEvent> {
             archived.parent = Some(parent);
             archived.kind = Kind::Thread;
             archived.archived = true;
-            Archived(vec![archived])
+            Archived(parent, vec![archived])
         }
         _ => Notice("Action unavailable"),
     }]

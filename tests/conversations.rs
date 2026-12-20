@@ -143,3 +143,36 @@ fn moderation_reaches_only_the_confirmed_user() {
     assert_eq!(app.server().unwrap().members.len(), 17);
     assert_eq!(app.chat().unwrap().messages.len(), 6);
 }
+
+#[test]
+fn oversized_paste_is_not_silently_sent_as_a_truncated_message() {
+    let mut app = mock::demo();
+    key(&mut app, Char('i'));
+    input_paste(&mut app, "🌐".repeat(1001));
+    assert!(app.chat().unwrap().draft.text.is_empty());
+    assert!(app.status.contains("2000"));
+    assert!(key(&mut app, Enter).is_empty());
+    input_paste(&mut app, "🌐".repeat(1000));
+    assert_eq!(app.chat().unwrap().draft.text.encode_utf16().count(), 2000);
+    input_paste(&mut app, " extra".into());
+    assert_eq!(app.chat().unwrap().draft.text.encode_utf16().count(), 2000);
+}
+
+fn input_paste(app: &mut AppState, value: String) {
+    discord_tui::input::handle(
+        app,
+        &Default::default(),
+        crossterm::event::Event::Paste(value),
+    );
+}
+
+#[test]
+fn stale_dm_response_does_not_open_over_another_conversation() {
+    let mut app = mock::demo();
+    let id = UserId::new(1234);
+    let effects = app.dispatch(Action::Dm(id));
+    app.dispatch(Action::Open(ChannelId::new(102)));
+    complete(&mut app, effects);
+    assert_eq!(app.channel, Some(ChannelId::new(102)));
+    assert!(app.rooms.values().any(|r| r.recipient == Some(id)));
+}

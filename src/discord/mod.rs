@@ -22,3 +22,6 @@ pub fn intents() -> GatewayIntents {
         | I::GUILD_MESSAGE_TYPING
         | I::DIRECT_MESSAGE_TYPING
 }
+
+#[cfg(test)]
+mod loopback_tests;

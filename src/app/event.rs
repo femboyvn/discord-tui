@@ -40,6 +40,8 @@ pub enum AppEvent {
     Catalog(Box<Guild>, Vec<Room>),
     GuildRemoved(GuildId),
     RoomRemoved(ChannelId),
+    ThreadChanged(Room),
+    ThreadMembership(GuildId, ChannelId, bool),
     Threads(GuildId, Option<Vec<ChannelId>>, Vec<Room>),
     Members {
         guild: GuildId,
@@ -80,7 +82,7 @@ pub enum AppEvent {
     Sent(Message),
     SendFailed(ChannelId),
     OpenDm(Room),
-    Archived(Vec<Room>),
+    Archived(ChannelId, Vec<Room>),
     Typing(ChannelId, User),
     Moderated(Moderation),
     Notice(&'static str),

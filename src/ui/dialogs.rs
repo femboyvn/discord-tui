@@ -46,7 +46,7 @@ impl Canvas<'_, '_> {
                 let extra = if filter.is_some() {
                     2
                 } else {
-                    subtitle.lines().count() as u16
+                    subtitle.lines().take(3).count() as u16
                 };
                 let top = 3 + extra;
                 let r = self.modal(area, 62, top + items.len().clamp(1, 16) as u16 + 2, title);
@@ -70,11 +70,11 @@ impl Canvas<'_, '_> {
                         .min(usize::from(field.width - 3)) as u16;
                     self.frame.set_cursor_position((field.x + 2 + x, field.y));
                 } else {
-                    for (i, l) in subtitle.lines().enumerate() {
+                    for (i, l) in subtitle.lines().take(3).enumerate() {
                         self.text(inset(row(r, 2 + i as u16), 2), l, t.muted);
                     }
                 }
-                let capacity = r.height - top - 2;
+                let capacity = r.height.saturating_sub(top + 2);
                 if items.is_empty() {
                     self.text(inset(row(r, top), 2), "No results", t.muted);
                 }
@@ -111,13 +111,35 @@ impl Canvas<'_, '_> {
                 description,
                 yes,
             } => {
-                let r = self.modal(area, 58, 11, request.kind.label());
+                let r = self.modal(area, 60, 12, request.kind.label());
                 for (y, l) in description.lines().take(3).enumerate() {
-                    self.text(inset(row(r, y as u16 + 3), 2), l, t.text);
+                    self.text(inset(row(r, y as u16 + 2), 2), l, t.text);
+                }
+                let target = request.target;
+                self.text(
+                    inset(row(r, 5), 2),
+                    &format!("User ID {}", target.user),
+                    t.muted,
+                );
+                if let Some(id) = target.guild {
+                    self.text(inset(row(r, 6), 2), &format!("Server ID {id}"), t.muted);
+                }
+                match request.kind {
+                    crate::app::ModerationKind::Move(id) => {
+                        self.text(
+                            inset(row(r, 7), 2),
+                            &format!("Destination ID {id}"),
+                            t.muted,
+                        );
+                    }
+                    crate::app::ModerationKind::Delete(id) => {
+                        self.text(inset(row(r, 7), 2), &format!("Message ID {id}"), t.muted);
+                    }
+                    _ => {}
                 }
                 for (i, label) in ["Yes", "No"].into_iter().enumerate() {
                     let selected = (i == 0) == *yes;
-                    let rect = region(r, r.width / 2 - 14 + i as u16 * 16, 7, 12, 1);
+                    let rect = region(r, r.width / 2 - 14 + i as u16 * 16, 8, 12, 1);
                     self.fill(
                         rect,
                         if !selected {
@@ -132,7 +154,7 @@ impl Canvas<'_, '_> {
                     self.hit(rect, Hit::Option(i));
                 }
                 self.centered(
-                    row(r, 9),
+                    row(r, 10),
                     "Y Yes    N / Esc Cancel    ← → Select    Enter OK",
                     t.muted,
                 );

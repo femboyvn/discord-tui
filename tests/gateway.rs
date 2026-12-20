@@ -186,3 +186,88 @@ fn partial_updates_preserve_content_and_clear_reactions_by_scope() {
     });
     assert!(app.chat().unwrap().messages[&message].reactions.is_empty());
 }
+
+#[test]
+fn later_server_discovery_does_not_steal_an_active_composer() {
+    let mut app = mock::demo();
+    app.dispatch(Action::Compose);
+    let mut extra = guild();
+    extra.id = GuildId::new(404);
+    extra.channels.clear();
+    extra.threads.clear();
+    let (g, rooms) = convert::snapshot(&extra, mock::BOT);
+    app.observe(AppEvent::GuildLoaded(Box::new(g), rooms));
+    assert_eq!(app.channel, Some(mock::GENERAL));
+    assert_eq!(app.focus, Focus::Composer);
+}
+
+#[test]
+fn synced_and_archived_threads_follow_the_parent_across_catalog_refreshes() {
+    let mut app = AppState::new(Config::default());
+    let mut server = guild();
+    let gid = server.id;
+    let parent = ChannelId::new(20);
+    let (g, rooms) = convert::snapshot(&server, mock::BOT);
+    app.observe(AppEvent::GuildLoaded(Box::new(g), rooms));
+    let mut post = app.rooms[&ChannelId::new(21)].clone();
+    post.id = ChannelId::new(30);
+    app.observe(AppEvent::Threads(
+        gid,
+        Some(vec![parent]),
+        vec![post.clone()],
+    ));
+    assert!(!app.rooms.contains_key(&ChannelId::new(21)));
+    let mut old = post.clone();
+    old.id = ChannelId::new(31);
+    old.archived = true;
+    app.observe(AppEvent::Archived(parent, vec![old.clone()]));
+    app.dispatch(Action::Open(old.id));
+    let (g, rooms) = convert::catalog(&server, mock::BOT);
+    app.observe(AppEvent::Catalog(Box::new(g), rooms));
+    assert!(app.rooms.contains_key(&post.id) && app.rooms.contains_key(&old.id));
+    assert!(
+        !app.rooms.contains_key(&ChannelId::new(21)),
+        "stale cache resurrected a removed thread"
+    );
+    assert_eq!(app.channel, Some(old.id));
+
+    let role = server.roles.get_mut(&RoleId::new(1)).unwrap();
+    role.permissions
+        .remove(Permissions::SEND_MESSAGES_IN_THREADS);
+    let (g, rooms) = convert::catalog(&server, mock::BOT);
+    app.observe(AppEvent::Catalog(Box::new(g), rooms));
+    assert!(!app.rooms[&post.id].writable());
+    assert!(!app.rooms[&old.id].writable());
+    server.channels.remove(&parent);
+    let (g, rooms) = convert::catalog(&server, mock::BOT);
+    app.observe(AppEvent::Catalog(Box::new(g), rooms));
+    assert!(!app.rooms.contains_key(&post.id) && !app.rooms.contains_key(&old.id));
+    app.observe(AppEvent::Archived(parent, vec![old.clone()]));
+    assert!(
+        !app.rooms.contains_key(&old.id),
+        "late archive result after access loss"
+    );
+}
+
+#[test]
+fn voice_text_is_cleared_if_connect_is_revoked() {
+    let mut app = mock::demo();
+    app.dispatch(Action::Open(mock::VOICE));
+    let gid = app.guild.unwrap();
+    let g = app.guilds.remove(&gid).unwrap();
+    let mut rooms: Vec<_> = app
+        .rooms
+        .values()
+        .filter(|r| r.guild == Some(gid))
+        .cloned()
+        .collect();
+    rooms
+        .iter_mut()
+        .find(|r| r.id == mock::VOICE)
+        .unwrap()
+        .permissions
+        .remove(Permissions::CONNECT);
+    app.observe(AppEvent::Catalog(Box::new(g), rooms));
+    assert!(!app.rooms[&mock::VOICE].history());
+    assert!(app.chat().is_none_or(|c| c.messages.is_empty()));
+}

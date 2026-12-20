@@ -29,6 +29,15 @@ impl Gateway {
         }
     }
 
+    async fn thread_changed(&self, ctx: &Context, c: &GuildChannel) {
+        let room = ctx
+            .cache
+            .guild(c.guild_id)
+            .and_then(|g| convert::visible_room(&g, self.bot, c));
+        self.emit(room.map_or(Event::RoomRemoved(c.id), Event::ThreadChanged))
+            .await;
+    }
+
     async fn reaction(&self, r: Reaction, add: Option<bool>) {
         self.emit(Event::Reaction {
             channel: r.channel_id,
@@ -212,10 +221,10 @@ impl EventHandler for Gateway {
         self.catalog(&ctx, g).await;
     }
     async fn thread_create(&self, ctx: Context, c: GuildChannel) {
-        self.catalog(&ctx, c.guild_id).await;
+        self.thread_changed(&ctx, &c).await;
     }
     async fn thread_update(&self, ctx: Context, _: Option<GuildChannel>, c: GuildChannel) {
-        self.catalog(&ctx, c.guild_id).await;
+        self.thread_changed(&ctx, &c).await;
     }
     async fn thread_delete(&self, _: Context, c: PartialGuildChannel, _: Option<GuildChannel>) {
         self.emit(Event::RoomRemoved(c.id)).await;
@@ -232,18 +241,13 @@ impl EventHandler for Gateway {
         self.emit(Event::Threads(ts.guild_id, ts.channel_ids, rooms))
             .await;
     }
-    async fn thread_members_update(&self, ctx: Context, ts: ThreadMembersUpdateEvent) {
+    async fn thread_members_update(&self, _: Context, ts: ThreadMembersUpdateEvent) {
         if ts.removed_member_ids.contains(&self.bot) {
-            let inaccessible = ctx.cache.guild(ts.guild_id).is_none_or(|g| {
-                g.threads.iter().find(|c| c.id == ts.id).is_none_or(|c| {
-                    c.kind == ChannelType::PrivateThread
-                        && convert::visible_room(&g, self.bot, c)
-                            .is_none_or(|r| !r.permissions.manage_threads())
-                })
-            });
-            if inaccessible {
-                self.emit(Event::RoomRemoved(ts.id)).await;
-            }
+            self.emit(Event::ThreadMembership(ts.guild_id, ts.id, false))
+                .await;
+        } else if ts.added_members.iter().any(|m| m.user_id == self.bot) {
+            self.emit(Event::ThreadMembership(ts.guild_id, ts.id, true))
+                .await;
         }
     }
 

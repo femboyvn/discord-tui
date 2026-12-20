@@ -4,6 +4,7 @@ use crate::{
     models::*,
 };
 use serenity::all::{Cache, Channel, GetMessages, Http, ReactionType};
+use serenity::http::{LightMethod, Request, Route};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -22,9 +23,26 @@ impl From<serenity::Error> for Rejected {
 }
 pub(super) type Response<T> = Result<T, Rejected>;
 
+// Serenity 0.12 can deserialize type 16 as a GuildChannel but its Channel
+// enum rejects that tag. Keep its strict handling for all other channel types.
+fn decode_channel(payload: serde_json::Value) -> Response<Channel> {
+    if payload.get("type").and_then(|t| t.as_u64()) == Some(16) {
+        serde_json::from_value(payload)
+            .map(Channel::Guild)
+            .map_err(|_| Rejected)
+    } else {
+        serde_json::from_value(payload).map_err(|_| Rejected)
+    }
+}
+
 impl Rest {
     pub async fn room(&self, id: ChannelId) -> Response<Room> {
-        match self.http.get_channel(id).await? {
+        let route = Route::Channel { channel_id: id };
+        let value = self
+            .http
+            .fire(Request::new(route, LightMethod::Get))
+            .await?;
+        match decode_channel(value)? {
             Channel::Private(dm) if dm.id == id => {
                 Ok(Room::dm(dm.id, &convert::user(&dm.recipient)))
             }
@@ -47,7 +65,7 @@ impl Rest {
                 limit,
             } => {
                 let r = self.room(channel).await?;
-                if !r.permissions.read_message_history() || !(1..=100).contains(&limit) {
+                if !r.history() || !(1..=100).contains(&limit) {
                     return Err(Rejected);
                 }
                 let mut query = GetMessages::new().limit(limit);
@@ -68,6 +86,8 @@ impl Rest {
             } => {
                 let room = self.room(channel).await?;
                 if !room.writable()
+                    || (draft.reply.is_some() && !room.can_reply())
+                    || (draft.edit.is_some() && !room.editable())
                     || draft.text.trim().is_empty()
                     || draft.text.encode_utf16().count() > 2000
                 {
@@ -96,7 +116,7 @@ impl Rest {
             } => {
                 let room = self.room(channel).await?;
                 let value: ReactionType = emoji.parse().map_err(|_| Rejected)?;
-                if !room.permissions.read_message_history() || room.archived {
+                if !room.can_react(true) {
                     return Err(Rejected);
                 }
                 if remove {
@@ -144,7 +164,7 @@ impl Rest {
             }
             Archives(parent) => {
                 let room = self.room(parent).await?;
-                AppEvent::Archived(messages::archives(http, &room).await?)
+                AppEvent::Archived(parent, messages::archives(http, &room).await?)
             }
         };
         Ok(Some(event))
@@ -162,5 +182,23 @@ impl Command {
             Self::React { .. } => AppEvent::Notice("Could not change reaction"),
             Self::Typing(_) => AppEvent::Notice("Typing unavailable"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rest_channel_decodes_media_even_when_serenitys_channel_enum_rejects_it() {
+        let mut media = serenity::all::GuildChannel::default();
+        media.id = ChannelId::new(33);
+        media.guild_id = GuildId::new(55);
+        media.kind = serenity::all::ChannelType::Unknown(16);
+        media.name = "Gallery".into();
+        let payload = serde_json::to_value(media).unwrap();
+        assert!(
+            matches!(decode_channel(payload),Ok(Channel::Guild(channel)) if channel.id==ChannelId::new(33) && channel.kind==serenity::all::ChannelType::Unknown(16))
+        );
+        assert!(decode_channel(serde_json::json!({"type":3,"id":"20"})).is_err());
     }
 }

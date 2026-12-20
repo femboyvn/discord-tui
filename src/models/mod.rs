@@ -176,6 +176,9 @@ pub struct Room {
     pub parent: Option<ChannelId>,
     pub permissions: Permissions,
     pub recipient: Option<UserId>,
+    /// None for public rooms. For private threads the flag records membership
+    /// separately from the broad access granted by Manage Threads.
+    pub private_membership: Option<bool>,
     pub archived: bool,
     pub locked: bool,
     pub limit: u32,
@@ -196,24 +199,60 @@ impl Room {
                 | Permissions::READ_MESSAGE_HISTORY
                 | Permissions::ADD_REACTIONS,
             recipient: Some(user.id),
+            private_membership: None,
             archived: false,
             locked: false,
             limit: 0,
         }
     }
 
-    pub fn writable(&self) -> bool {
-        match self.kind {
-            Kind::Category | Kind::Forum | Kind::Media => false,
-            Kind::Thread => {
-                self.permissions
-                    .contains(Permissions::SEND_MESSAGES_IN_THREADS)
-                    && (!self.archived
-                        || !self.locked
-                        || self.permissions.contains(Permissions::MANAGE_THREADS))
-            }
-            _ => self.permissions.contains(Permissions::SEND_MESSAGES),
+    pub fn inherit(&mut self, parent: &Room) -> bool {
+        if self.kind != Kind::Thread
+            || self.parent != Some(parent.id)
+            || self.guild != parent.guild
+            || !matches!(
+                parent.kind,
+                Kind::Text | Kind::News | Kind::Forum | Kind::Media
+            )
+            || !parent.permissions.view_channel()
+            || (self.private_membership == Some(false) && !parent.permissions.manage_threads())
+        {
+            return false;
         }
+        self.permissions = parent.permissions;
+        true
+    }
+
+    pub fn chat_access(&self) -> bool {
+        self.permissions.view_channel()
+            && (!self.kind.voice() || self.permissions.connect())
+            && !matches!(self.kind, Kind::Category | Kind::Media | Kind::Forum)
+    }
+
+    pub fn history(&self) -> bool {
+        self.chat_access() && self.permissions.read_message_history()
+    }
+
+    pub fn writable(&self) -> bool {
+        self.chat_access()
+            && if self.kind == Kind::Thread {
+                self.permissions.send_messages_in_threads()
+                    && (!self.locked || self.permissions.manage_threads())
+            } else {
+                self.permissions.send_messages()
+            }
+    }
+
+    pub fn editable(&self) -> bool {
+        self.writable() && !self.archived
+    }
+
+    pub fn can_reply(&self) -> bool {
+        self.writable() && self.history()
+    }
+
+    pub fn can_react(&self, existing: bool) -> bool {
+        self.history() && !self.archived && (existing || self.permissions.add_reactions())
     }
 
     pub fn label(&self) -> String {

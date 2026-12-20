@@ -990,6 +990,7 @@ dependencies = [
  "futures-util",
  "nucleo-matcher",
  "ratatui",
+ "reqwest",
  "ringbuf",
  "rubato",
  "serde",

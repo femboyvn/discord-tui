@@ -6,6 +6,12 @@ use nucleo_matcher::{
     pattern::{CaseMatching, Normalization, Pattern},
 };
 
+// Remote names and previews occupy exactly one line. Reserve a separate
+// row for trusted IDs so long names cannot push them out of a small dialog.
+fn line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 pub struct Item {
     pub label: String,
     pub action: Action,
@@ -347,12 +353,12 @@ impl AppState {
                 .roles
                 .iter()
                 .filter_map(|r| g.roles.get(r))
-                .map(|r| r.name.as_str())
+                .map(|r| line(&r.name))
                 .collect::<Vec<_>>()
                 .join(", ");
             info = format!(
                 "@{}   ·   {}   ·   {roles}\n{info}",
-                m.user.handle,
+                line(&m.user.handle),
                 g.presence(id).label()
             );
         }
@@ -425,11 +431,19 @@ impl AppState {
                 kind: Mod::Delete(m.id),
             };
             items.push(
-                Item::new("Reply", Action::Reply).when(self.room().is_some_and(Room::writable)),
+                Item::new("Reply", Action::Reply).when(self.room().is_some_and(Room::can_reply)),
             );
-            items.push(Item::new("React", Action::React));
+            items.push(
+                Item::new("React", Action::React).when(
+                    self.room()
+                        .is_some_and(|r| r.can_react(!m.reactions.is_empty())),
+                ),
+            );
             if self.me.as_ref().is_some_and(|me| me.id == user) {
-                items.push(Item::new("Edit Message", Action::EditOwn));
+                items.push(
+                    Item::new("Edit Message", Action::EditOwn)
+                        .when(self.room().is_some_and(Room::editable)),
+                );
             }
             items.push(Item::new(req.kind.label(), Action::Ask(req)).when(self.permitted(req)));
         }
@@ -483,30 +497,38 @@ impl AppState {
         {
             return format!(
                 "Delete this message from {}?\n“{}”",
-                m.author.name,
-                m.body.chars().take(100).collect::<String>()
+                line(&m.author.name),
+                line(&m.body).chars().take(100).collect::<String>()
             );
         }
-        let who = self.name(target.user);
+        let who = line(&self.name(target.user));
         let guild = target
             .guild
             .and_then(|id| self.guilds.get(&id))
-            .map_or("", |g| g.name.as_str());
-        let action = match req.kind {
+            .map_or_else(String::new, |g| line(&g.name));
+        let prompt = match req.kind {
+            Mod::Ban => format!("Ban {who}?"),
+            Mod::Timeout(_) => format!("Timeout {who}?"),
+            Mod::Move(_) => format!("Move {who}?"),
+            other => format!("{} · {who}?", other.label()),
+        };
+        let detail = match req.kind {
             Mod::Timeout(n) => format!(
-                "Timeout {who} for {}",
+                "Duration   {}",
                 TIMEOUTS
                     .iter()
                     .find(|(d, _)| *d == n)
                     .map_or("", |(_, l)| l)
             ),
             Mod::Move(id) => format!(
-                "Move {who} to {}",
-                self.rooms.get(&id).map_or("", |r| r.name.as_str())
+                "To   {}",
+                self.rooms
+                    .get(&id)
+                    .map_or_else(String::new, |r| line(&r.name))
             ),
-            Mod::Ban => format!("Ban {who} and keep message history"),
-            kind => format!("{} · {who}", kind.label()),
+            Mod::Ban => "Ban and keep message history".into(),
+            _ => String::new(),
         };
-        format!("{action}?\n{guild}  ·  ID {}", target.user)
+        format!("{prompt}\nServer   {guild}\n{detail}")
     }
 }

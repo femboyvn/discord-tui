@@ -144,6 +144,7 @@ pub fn demo() -> AppState {
                     Permissions::all()
                 },
                 recipient: None,
+                private_membership: None,
                 archived: false,
                 locked: false,
                 limit: if n == 8 { 10 } else { 0 },

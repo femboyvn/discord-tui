@@ -149,3 +149,41 @@ fn page_down_can_reveal_the_end_of_an_oversized_message() {
     }
     assert!(found);
 }
+
+#[test]
+fn long_remote_roles_and_many_lines_cannot_overflow_a_profile() {
+    use discord_tui::app::Action;
+    let mut app = mock::demo();
+    let guild = app.guild.unwrap();
+    app.guilds
+        .get_mut(&guild)
+        .unwrap()
+        .roles
+        .get_mut(&RoleId::new(14))
+        .unwrap()
+        .name = "Team\n".repeat(20);
+    app.dispatch(Action::Profile(UserId::new(3)));
+    let (_, screen) = draw(&app, 60, 14);
+    assert!(
+        screen.contains("ID 3") && screen.contains("Copy User ID"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn confirmation_does_not_treat_a_repeated_enter_or_paste_as_consent() {
+    use crossterm::event::{Event, KeyEvent, KeyEventKind, KeyModifiers};
+    let mut app = mock::demo();
+    key(&mut app, Delete);
+    key(&mut app, Left);
+    let repeat = Event::Key(KeyEvent::new_with_kind(
+        Enter,
+        KeyModifiers::NONE,
+        KeyEventKind::Repeat,
+    ));
+    for e in [repeat, Event::Paste("y".into())] {
+        assert!(discord_tui::input::handle(&mut app, &Default::default(), e).is_empty());
+        assert!(app.dialog.is_some());
+    }
+    assert!(key(&mut app, Esc).is_empty());
+}

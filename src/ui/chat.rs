@@ -230,10 +230,10 @@ impl Canvas<'_, '_> {
         } else {
             let info = if chat.is_some_and(|c| c.loading) {
                 "Loading messages…"
-            } else if !room.permissions.contains(Permissions::READ_MESSAGE_HISTORY) {
-                "History unavailable"
             } else if room.kind.posts() {
                 "Choose a post to read its replies"
+            } else if !room.history() {
+                "History unavailable"
             } else {
                 "Start of this conversation"
             };

@@ -18,6 +18,18 @@ impl AppState {
 
     pub fn dispatch(&mut self, action: Action) -> Vec<Effect> {
         let mut effects = vec![];
+        if matches!(
+            action,
+            Action::Open(_)
+                | Action::Server(_)
+                | Action::Escape
+                | Action::Back
+                | Action::Compose
+                | Action::Input(_)
+        ) {
+            self.opening_dm = None;
+            self.archive_parent = None;
+        }
         if !matches!(action, Action::Hold(..) | Action::Focused(_)) {
             self.status.clear();
         }
@@ -156,6 +168,9 @@ impl AppState {
                         .position(|r| matches!(r,MemberRow::Person(who) if *who==id))
                 }) {
                     self.member_index = index;
+                } else {
+                    self.status = "Member no longer available".into();
+                    return effects;
                 }
                 self.focus = Focus::Members;
                 return self.dispatch(if right {
@@ -174,6 +189,7 @@ impl AppState {
                     return self.dispatch(Action::Open(room.id));
                 }
                 if self.me.as_ref().is_none_or(|u| u.id != id) {
+                    self.opening_dm = Some(id);
                     effects.push(Effect::Discord(Command::OpenDm(id)));
                 }
             }
@@ -200,6 +216,7 @@ impl AppState {
                         Kind::Text | Kind::News | Kind::Forum | Kind::Media
                     )
                 {
+                    self.archive_parent = Some(id);
                     effects.push(Effect::Discord(Command::Archives(id)));
                 }
             }
@@ -208,11 +225,7 @@ impl AppState {
                     && let Some(msg) = self.chat().and_then(|c| c.messages.get(&id))
                 {
                     let existing = msg.reactions.iter().find(|r| r.emoji == emoji);
-                    if !room.archived
-                        && room.permissions.contains(Permissions::READ_MESSAGE_HISTORY)
-                        && (existing.is_some()
-                            || room.permissions.contains(Permissions::ADD_REACTIONS))
-                    {
+                    if room.can_react(existing.is_some()) {
                         effects.push(Effect::Discord(Command::React {
                             channel: room.id,
                             message: id,
@@ -270,7 +283,7 @@ impl AppState {
         if room.kind == Kind::Category {
             return;
         }
-        let can_read = room.permissions.contains(Permissions::READ_MESSAGE_HISTORY);
+        let can_read = room.history();
         if !can_read && let Some(recipient_id) = room.recipient {
             out.push(Effect::Discord(Command::ResolveDm(crate::storage::DmIds {
                 channel_id: id,
@@ -381,6 +394,7 @@ impl AppState {
                     chat.first_unread = None;
                 }
                 if n < 0
+                    && self.rooms.get(&channel).is_some_and(Room::history)
                     && !chat.loading
                     && !chat.exhausted
                     && chat.messages.range(..chosen).take(6).count() < 6

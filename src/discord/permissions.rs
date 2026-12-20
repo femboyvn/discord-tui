@@ -36,7 +36,8 @@ impl Guild {
 }
 
 pub fn can_delete(bot: UserId, author: UserId, room: &Room) -> bool {
-    (!room.archived || room.permissions.manage_threads())
+    room.chat_access()
+        && (!room.archived || !room.locked || room.permissions.manage_threads())
         && (author == bot || (room.guild.is_some() && room.permissions.manage_messages()))
 }
 
@@ -82,7 +83,8 @@ pub fn can_moderate(
             let (Some(source), Some(voice)) = (room, guild.voice.get(&target.user)) else {
                 return false;
             };
-            if !source.kind.voice()
+            if !source.permissions.view_channel()
+                || !source.kind.voice()
                 || source.guild != target.guild
                 || target.channel != Some(source.id)
                 || voice.channel != source.id
