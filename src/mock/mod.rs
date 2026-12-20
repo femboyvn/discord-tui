@@ -237,12 +237,8 @@ pub fn demo() -> AppState {
     }
     app.guild = Some(GuildId::new(1));
     app.channel = Some(GENERAL);
-    app.nav_index = app
-        .nav_rows()
-        .iter()
-        .position(|r| *r == NavRow::Room(GENERAL))
-        .unwrap();
-    app.server_index = 1;
+    app.nav_cursor = Some(NavRow::Room(GENERAL));
+    app.server_cursor = app.guild;
     app.member_index = 1;
     app
 }

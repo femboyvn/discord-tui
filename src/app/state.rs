@@ -56,8 +56,10 @@ pub struct AppState {
     pub channel: Option<ChannelId>,
     pub chats: HashMap<ChannelId, Timeline>,
     pub focus: Focus,
-    pub server_index: usize,
-    pub nav_index: usize,
+    // The lists can be reordered between a key press and activation.
+    // Resolve positions against the current rows only when needed.
+    pub server_cursor: Option<GuildId>,
+    pub nav_cursor: Option<NavRow>,
     pub selected_post: Option<ChannelId>,
     pub member_index: usize,
     pub collapsed: HashSet<ChannelId>,
@@ -92,8 +94,8 @@ impl AppState {
             channel: None,
             chats: HashMap::new(),
             focus: Focus::Chat,
-            server_index: 0,
-            nav_index: 0,
+            server_cursor: None,
+            nav_cursor: None,
             selected_post: None,
             member_index: 0,
             collapsed: HashSet::new(),
@@ -161,6 +163,28 @@ impl AppState {
 
     pub fn servers(&self) -> impl Iterator<Item = Option<GuildId>> + '_ {
         std::iter::once(None).chain(self.guilds.keys().copied().map(Some))
+    }
+
+    pub fn server_index(&self) -> usize {
+        self.servers()
+            .position(|id| id == self.server_cursor)
+            .unwrap_or(0)
+    }
+
+    pub fn nav_index(&self, rows: &[NavRow]) -> usize {
+        rows.iter()
+            .position(|row| Some(*row) == self.nav_cursor)
+            .unwrap_or(0)
+    }
+
+    pub(super) fn selected_row(&self) -> Option<NavRow> {
+        let rows = self.nav_rows();
+        let row = *rows.get(self.nav_index(&rows))?;
+        // If a participant or channel disappeared, require navigation before
+        // activating a different row in their place.
+        self.nav_cursor
+            .is_none_or(|cursor| cursor == row)
+            .then_some(row)
     }
 
     pub fn nav_rows(&self) -> Vec<NavRow> {

@@ -221,6 +221,53 @@ fn deleting_a_menu_target_never_redirects_to_another_message() {
 }
 
 #[test]
+fn browsing_home_tracks_the_selected_recipient_when_another_dm_arrives() {
+    let mut app = mock::demo();
+    app.dispatch(Action::Server(None));
+    assert_eq!(app.channel, Some(ChannelId::new(901)));
+    key(&mut app, Down);
+    let latest = ChannelId::new(905);
+    app.observe(AppEvent::Incoming(msg(latest, 21, "new arrival")));
+    key(&mut app, Enter);
+    assert_eq!(app.channel, Some(ChannelId::new(903)));
+}
+
+#[test]
+fn a_participant_join_does_not_move_a_voice_channel_selection() {
+    let mut app = mock::demo();
+    let stage = ChannelId::new(109);
+    app.dispatch(Action::Open(stage));
+    app.dispatch(Action::Focus(Focus::Channels));
+    let joined = app.server().unwrap().voice[&UserId::new(3)];
+    app.observe(AppEvent::Participant(
+        app.guild.unwrap(),
+        UserId::new(6),
+        Some(joined),
+    ));
+    key(&mut app, Enter);
+    assert_eq!(app.call.channel, Some(stage));
+}
+
+#[test]
+fn a_fully_deleted_history_page_still_allows_pagination() {
+    let mut app = mock::demo();
+    let ch = mock::GENERAL;
+    app.chats.remove(&ch);
+    app.dispatch(Action::Open(ch));
+    app.observe(AppEvent::Deleted(ch, MessageId::new(100)));
+    app.observe(AppEvent::HistoryLoaded {
+        channel: ch,
+        messages: vec![msg(ch, 100, "removed")],
+        more: true,
+    });
+    assert!(app.chat().unwrap().messages.is_empty());
+    let effects = key(&mut app, PageUp);
+    assert!(
+        matches!(effects.as_slice(), [Effect::Discord(Command::History{before:Some(id),..})] if *id==MessageId::new(100))
+    );
+}
+
+#[test]
 fn home_shows_shared_presence_and_places_recent_direct_messages_first() {
     let mut app = mock::demo();
     let latest = ChannelId::new(905);

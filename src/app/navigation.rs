@@ -143,11 +143,7 @@ impl AppState {
                 if !self.collapsed.remove(&id) {
                     self.collapsed.insert(id);
                 }
-                self.nav_index = self
-                    .nav_rows()
-                    .iter()
-                    .position(|r| *r == NavRow::Room(id))
-                    .unwrap_or(0);
+                self.nav_cursor = Some(NavRow::Room(id));
                 self.focus = Focus::Channels;
             }
             Action::Message(id, right) => {
@@ -255,10 +251,9 @@ impl AppState {
             return;
         }
         self.guild = gid;
-        let server_index = self.servers().position(|g| g == gid).unwrap_or(0);
-        self.server_index = server_index;
+        self.server_cursor = gid;
         self.member_index = 1;
-        self.nav_index = 0;
+        self.nav_cursor = None;
         self.channel = None;
         let last = self
             .last_channels
@@ -281,6 +276,7 @@ impl AppState {
         if let Some(id) = next {
             self.open(id, out);
         }
+        self.nav_cursor = self.nav_cursor.or_else(|| self.nav_rows().first().copied());
         self.focus = Focus::Channels;
     }
 
@@ -313,13 +309,8 @@ impl AppState {
                 self.collapsed.remove(&category);
             }
         }
-        let server_index = self.servers().position(|g| g == guild).unwrap_or(0);
-        self.server_index = server_index;
-        self.nav_index = self
-            .nav_rows()
-            .iter()
-            .position(|r| *r == NavRow::Room(id))
-            .unwrap_or(0);
+        self.server_cursor = guild;
+        self.nav_cursor = Some(NavRow::Room(id));
         self.focus = Focus::Chat;
         let chat = self.chats.entry(id).or_default();
         chat.visited = true;
@@ -345,8 +336,8 @@ impl AppState {
 
     fn active_action(&self) -> Option<Action> {
         match self.focus {
-            Focus::Servers => self.servers().nth(self.server_index).map(Action::Server),
-            Focus::Channels => match *self.nav_rows().get(self.nav_index)? {
+            Focus::Servers => Some(Action::Server(self.server_cursor)),
+            Focus::Channels => match self.selected_row()? {
                 NavRow::NewDm => Some(Action::NewDm),
                 NavRow::Room(id) => self.nav_action(id),
                 NavRow::Participant(id) => Some(Action::Profile(id)),
@@ -372,8 +363,16 @@ impl AppState {
 
     fn scroll(&mut self, focus: Focus, n: i32, out: &mut Vec<Effect>) {
         match focus {
-            Focus::Servers => self.server_index = step(self.server_index, n, self.guilds.len() + 1),
-            Focus::Channels => self.nav_index = step(self.nav_index, n, self.nav_rows().len()),
+            Focus::Servers => {
+                let next = step(self.server_index(), n, self.guilds.len() + 1);
+                let selected = self.servers().nth(next).flatten();
+                self.server_cursor = selected;
+            }
+            Focus::Channels => {
+                let rows = self.nav_rows();
+                let next = step(self.nav_index(&rows), n, rows.len());
+                self.nav_cursor = rows.get(next).copied();
+            }
             Focus::Members => {
                 let Some(g) = self.server() else {
                     return;
@@ -401,7 +400,10 @@ impl AppState {
                 let Some(chat) = self.chats.get_mut(&channel) else {
                     return;
                 };
-                let Some(last) = chat.messages.last_key_value().map(|(id, _)| *id) else {
+                let last = chat.messages.last_key_value().map(|(id, _)| *id);
+                // A page can be entirely deleted while its request is in
+                // flight. Its cursor still allows paging further back.
+                let Some(last) = last.or(chat.before) else {
                     return;
                 };
                 let from = chat.selected.unwrap_or(last);

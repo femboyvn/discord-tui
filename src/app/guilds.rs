@@ -136,8 +136,6 @@ impl AppState {
             }
             self.load_current_history(out);
         }
-        let index = self.servers().position(|g| g == self.guild).unwrap_or(0);
-        self.server_index = index;
     }
 
     pub(super) fn upsert_thread(&mut self, mut room: Room) -> bool {
@@ -200,12 +198,13 @@ impl AppState {
         }
         if self.guild == Some(id) {
             self.guild = None;
-            self.server_index = 0;
+            self.nav_cursor = None;
             self.focus = Focus::Servers;
             self.dialog = None;
         }
-        let index = self.servers().position(|g| g == self.guild).unwrap_or(0);
-        self.server_index = index;
+        if self.server_cursor == Some(id) {
+            self.server_cursor = self.guild;
+        }
     }
 
     pub(super) fn refresh_roster(&mut self, guild: GuildId) {

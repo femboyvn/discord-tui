@@ -17,7 +17,7 @@ impl Canvas<'_, '_> {
                 unread.insert(room.guild);
             }
         }
-        let start = start_index(app.server_index, app.guilds.len() + 1, r.height / 3);
+        let start = start_index(app.server_index(), app.guilds.len() + 1, r.height / 3);
         for (i, gid) in app
             .servers()
             .enumerate()
@@ -25,7 +25,7 @@ impl Canvas<'_, '_> {
             .take((r.height / 3) as usize)
         {
             let active = gid == app.guild;
-            let focused = app.focus == Focus::Servers && app.server_index == i;
+            let focused = app.focus == Focus::Servers && app.server_cursor == gid;
             let label = gid
                 .map(|id| {
                     app.guilds[&id]
@@ -76,7 +76,8 @@ impl Canvas<'_, '_> {
         let voice_h = if app.call.channel.is_some() { 5 } else { 0 };
         let list = region(r, 0, 3, r.width, r.height - 3 - account_h - voice_h);
         let rows = app.nav_rows();
-        let start = start_index(app.nav_index, rows.len(), list.height);
+        let cursor = app.nav_index(&rows);
+        let start = start_index(cursor, rows.len(), list.height);
         for (i, nav) in rows
             .into_iter()
             .enumerate()
@@ -84,7 +85,9 @@ impl Canvas<'_, '_> {
             .take(list.height as usize)
         {
             let line = row(list, (i - start) as u16);
-            let focused = app.focus == Focus::Channels && i == app.nav_index;
+            let focused = app.focus == Focus::Channels
+                && i == cursor
+                && app.nav_cursor.is_none_or(|row| row == nav);
             if focused {
                 self.fill(inset(line, 1), t.selected);
             }

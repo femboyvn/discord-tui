@@ -415,8 +415,8 @@ impl AppState {
         };
         let uid = match self.focus {
             Focus::Members => self.member_selected(),
-            Focus::Channels => match self.nav_rows().get(self.nav_index) {
-                Some(NavRow::Participant(id)) => Some(*id),
+            Focus::Channels => match self.selected_row() {
+                Some(NavRow::Participant(id)) => Some(id),
                 _ => None,
             },
             _ => message.map(|m| m.author.id),
