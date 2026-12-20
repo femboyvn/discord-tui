@@ -158,6 +158,31 @@ class TerminalTest(unittest.TestCase):
         self.finish()
         self.assertNotIn(b"synthetic", self.output)
 
+    def test_hangup_during_masked_login_restores_echo(self):
+        self.start("--no-voice")
+        self.wait(b"token")
+        os.write(self.master, b"\x1b[200~synthetic-example\x1b[201~")
+        self.wait(b"****")
+        self.assertFalse(termios.tcgetattr(self.slave)[3] & termios.ECHO)
+        os.kill(self.pid, signal.SIGHUP)
+        self.finish()
+        self.assertNotIn(b"synthetic", self.output)
+
+    def test_resize_across_breakpoints_and_back(self):
+        self.start("--demo")
+        self.wait(b"general")
+        self.output = b""
+        self.resize(59, 14)
+        self.wait(b"Resize")
+        self.output = b""
+        self.resize(60, 14)
+        self.wait(b"general")
+        self.output = b""
+        self.resize(120, 34)
+        self.wait(b"MEMBERS")
+        os.write(self.master, b"\x03")
+        self.finish()
+
 
 if __name__ == "__main__":
     unittest.main()

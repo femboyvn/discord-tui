@@ -77,3 +77,34 @@ fn device_listing_needs_neither_login_nor_terminal() {
     );
     assert!(!screen.contains('\x1b'));
 }
+
+#[test]
+fn invalid_cli_input_never_echoes_a_misplaced_token() {
+    for args in [
+        vec!["synthetic-private-value"],
+        vec!["--guild", "synthetic-private-value"],
+        vec!["--token=synthetic-private-value"],
+        vec!["--token", "synthetic-private-value"],
+    ] {
+        let output = run(&args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(!error.contains("synthetic-private-value"));
+        assert!(error.contains("--help"));
+    }
+}
+
+#[test]
+fn example_preferences_match_the_validated_defaults() {
+    use discord_tui::config::Config;
+    let config = Config::load(Some(std::path::Path::new("examples/config.toml"))).unwrap();
+    let expected = toml::to_string(&Config::default()).unwrap();
+    assert_eq!(toml::to_string(&config).unwrap(), expected);
+    let example = std::fs::read_to_string("examples/config.toml").unwrap();
+    let documented: toml::Value = toml::from_str(&example).unwrap();
+    assert_eq!(
+        documented,
+        toml::from_str::<toml::Value>(&expected).unwrap()
+    );
+}

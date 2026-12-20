@@ -21,6 +21,26 @@ use ratatui::{Terminal, backend::CrosstermBackend, widgets::Paragraph};
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static ENHANCED: AtomicBool = AtomicBool::new(false);
+static WORKER_FAILED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+fn install_panic_hook() {
+    let owner = std::thread::current().id();
+    std::panic::set_hook(Box::new(move |_| {
+        if std::thread::current().id() == owner {
+            restore();
+            eprintln!("Unexpected failure. Closing the terminal session.");
+        } else {
+            // Tokio can catch task panics. Never restore echo from a
+            // background thread while the owner is still processing input.
+            WORKER_FAILED.notify_one();
+        }
+    }));
+}
+
+pub async fn worker_failure() -> Result<()> {
+    WORKER_FAILED.notified().await;
+    bail!("Background service failed. Closing the terminal session.")
+}
 
 /// Owns raw mode even during partial initialization. Never include a panic
 /// payload in diagnostics, since third-party errors may contain user data.
@@ -61,10 +81,7 @@ impl Session {
             io::stdin().is_terminal() && io::stdout().is_terminal(),
             "An interactive terminal is required"
         );
-        std::panic::set_hook(Box::new(|_| {
-            restore();
-            eprintln!("Unexpected failure. Closing the terminal session.");
-        }));
+        install_panic_hook();
         terminal::enable_raw_mode()?;
         ACTIVE.store(true, Ordering::Release);
         let guard = Restore;
@@ -154,4 +171,22 @@ fn validate(value: String) -> Result<String> {
         "Invalid bot token format"
     );
     Ok(token.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[tokio::test]
+    async fn background_panics_wake_the_owner_without_exposing_the_payload() {
+        let original = std::panic::take_hook();
+        install_panic_hook();
+        let worker = std::thread::spawn(|| panic!("synthetic private data"));
+        let _ = worker.join();
+        std::panic::set_hook(original);
+        let error = tokio::time::timeout(std::time::Duration::from_secs(1), worker_failure())
+            .await
+            .expect("the owner must close the terminal")
+            .unwrap_err();
+        assert!(!error.to_string().contains("synthetic"));
+    }
 }

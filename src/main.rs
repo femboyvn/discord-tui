@@ -19,7 +19,19 @@ use terminal::Session;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    use clap::error::ErrorKind;
+    let cli = Cli::try_parse().unwrap_or_else(|error| {
+        // Clap normally repeats invalid values, which could include a token
+        // accidentally pasted on the command line.
+        let hint = match error.kind() {
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => error.exit(),
+            ErrorKind::MissingRequiredArgument => "--channel requires --guild.",
+            ErrorKind::ValueValidation => "Guild and channel IDs must be positive integers.",
+            _ => "Invalid arguments. Supply a bot token through the environment or masked prompt.",
+        };
+        eprintln!("{hint} Run discord-tui --help for usage.");
+        std::process::exit(2)
+    });
     if cli.list_audio_devices {
         let list = discord_tui::voice::DeviceList::available();
         let theme = Theme::detect();
@@ -58,6 +70,7 @@ async fn main() -> Result<()> {
         let _ = tokio::signal::ctrl_c().await;
     };
     tokio::select! {
+        failure = terminal::worker_failure() => failure,
         result = run(cli, config) => result,
         () = shutdown => Ok(()),
     }
