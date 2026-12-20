@@ -171,6 +171,14 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
                 last_size = frame.area().as_size();
                 view = ui::draw(frame, &app, theme);
             })?;
+            // Some terminals report a new size only on the periodic poll.
+            if view.resize_notice {
+                out.extend(app.suspend_controls());
+                if !out.is_empty() {
+                    redraw = false;
+                    continue;
+                }
+            }
         }
         tokio::select! {
             event=terminal.next()=>{

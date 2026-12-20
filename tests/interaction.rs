@@ -326,3 +326,25 @@ fn a_tall_composer_does_not_hide_the_body_of_a_reply_at_minimum_size() {
     let screen = draw(&app, 60, 14).1;
     assert!(screen.contains("Keep me in view"), "{screen}");
 }
+
+#[test]
+fn resize_notice_cannot_confirm_an_invisible_prompt_or_send_a_blind_message() {
+    use crossterm::event::{Event, KeyEvent, KeyModifiers};
+    use discord_tui::{app::Action, input};
+    let mut app = mock::demo();
+    let (view, _) = draw(&app, 59, 20);
+    let press = |code| Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
+    app.dispatch(Action::Delete);
+    assert!(app.dialog.is_some());
+    assert!(input::handle(&mut app, &view, press(Char('y'))).is_empty());
+    app.dispatch(Action::Escape);
+    type_text(&mut app, "ipending");
+    assert!(input::handle(&mut app, &view, press(Enter)).is_empty());
+    assert!(app.chat().unwrap().sending.is_none());
+    input::handle(
+        &mut app,
+        &view,
+        Event::Key(KeyEvent::new(Char('c'), KeyModifiers::CONTROL)),
+    );
+    assert!(app.quit);
+}

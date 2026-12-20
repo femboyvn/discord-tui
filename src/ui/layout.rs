@@ -11,6 +11,10 @@ pub struct Layout {
     pub overlay: bool,
 }
 
+pub fn fits(width: u16, height: u16) -> bool {
+    width >= 60 && height >= 14
+}
+
 pub fn region(area: Rect, x: u16, y: u16, w: u16, h: u16) -> Rect {
     Rect::new(
         area.x.saturating_add(x),
@@ -23,7 +27,7 @@ pub fn region(area: Rect, x: u16, y: u16, w: u16, h: u16) -> Rect {
 impl Layout {
     pub fn new(area: Rect, app: &AppState) -> Option<Self> {
         let (w, h) = (area.width, area.height);
-        if w < 60 || h < 14 {
+        if !fits(w, h) {
             return None;
         }
         let compact = w < 90;

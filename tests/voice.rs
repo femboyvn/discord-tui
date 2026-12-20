@@ -458,3 +458,28 @@ fn interrupted_voice_and_resume_never_reenable_an_old_press() {
     type_text(&mut app, "iNetwork recovered");
     assert_eq!(app.chat().unwrap().draft.text, "Network recovered");
 }
+
+#[test]
+fn resize_notice_closes_open_gate_and_only_allows_safe_controls() {
+    let mut app = call();
+    key(&mut app, F(8));
+    assert!(app.call.transmitting);
+    let (view, _) = draw(&app, 120, 35);
+    input::handle(&mut app, &view, Event::Resize(59, 20));
+    assert!(app.call.gate.ticket().is_none() && !app.call.unmuted);
+    let (tiny, _) = draw(&app, 59, 20);
+    for code in [F(5), F(8)] {
+        input::handle(
+            &mut app,
+            &tiny,
+            Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
+        );
+    }
+    assert!(app.call.gate.ticket().is_none() && !app.call.unmuted);
+    input::handle(
+        &mut app,
+        &tiny,
+        Event::Key(KeyEvent::new(F(7), KeyModifiers::NONE)),
+    );
+    assert!(app.call.channel.is_none());
+}

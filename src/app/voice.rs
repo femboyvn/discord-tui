@@ -79,6 +79,21 @@ impl AppState {
         vec![]
     }
 
+    /// A terminal that cannot show the controls cannot show consent or
+    /// microphone state either. Keep the draft and require a fresh unmute.
+    pub fn suspend_controls(&mut self) -> Vec<Effect> {
+        if matches!(self.dialog, Some(Dialog::Confirm { .. })) {
+            self.dialog = None;
+        }
+        let mut out = vec![];
+        self.stop_test(&mut out);
+        if self.call.unmuted || self.call.transmitting {
+            self.silence(true);
+            out.push(self.sync());
+        }
+        out
+    }
+
     pub(super) fn hold(&mut self, source: Hold, pressed: bool) -> Vec<Effect> {
         if !pressed {
             if self.call.held == Some(source) {

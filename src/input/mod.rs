@@ -8,6 +8,11 @@ use crossterm::event::{
 };
 
 pub fn handle(state: &mut AppState, view: &View, event: Event) -> Vec<Effect> {
+    if let Event::Resize(width, height) = event
+        && !crate::ui::fits(width, height)
+    {
+        return state.suspend_controls();
+    }
     // Mouse reporting is an opt-in protocol with no portable probe. Enable
     // hold only after a real left-button release has reached this terminal.
     if let Event::Mouse(MouseEvent {
@@ -38,6 +43,18 @@ pub fn handle(state: &mut AppState, view: &View, event: Event) -> Vec<Effect> {
     let Some(action) = action else {
         return vec![];
     };
+    if view.resize_notice
+        && !matches!(
+            action,
+            Action::Quit
+                | Action::Escape
+                | Action::Focused(_)
+                | Action::Hold(_, false)
+                | Action::Voice(VoiceAction::Disconnect)
+        )
+    {
+        return vec![];
+    }
     let distance = match &action {
         Action::Page(n) => n * 5,
         Action::Scroll(Focus::Chat, n) => *n,

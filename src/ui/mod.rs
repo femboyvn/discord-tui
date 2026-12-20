@@ -10,6 +10,7 @@ use crate::{
     app::{AppState, Focus, NavRow},
     models::*,
 };
+pub use layout::fits;
 use layout::{Layout, region};
 use ratatui::{
     Frame,
@@ -62,6 +63,7 @@ pub enum Hit {
 pub struct View {
     pub regions: Vec<(Rect, Hit)>,
     pub overflow: u16,
+    pub resize_notice: bool,
 }
 
 impl View {
@@ -143,6 +145,7 @@ pub fn draw(f: &mut Frame<'_>, app: &AppState, theme: Theme) -> View {
     };
     canvas.fill(area, theme.chat);
     let Some(l) = Layout::new(area, app) else {
+        canvas.view.resize_notice = true;
         canvas.centered(
             region(area, 0, area.height / 2, area.width, 1),
             "Resize to at least 60 x 14",
