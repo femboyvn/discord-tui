@@ -323,10 +323,12 @@ impl AppState {
             && self.rooms.get(&id).is_some_and(Room::history)
             && let Some(chat) = self.chats.get_mut(&id)
             && !chat.loaded
-            && !chat.loading
+            && chat.loading.is_none()
         {
-            chat.begin_recent(self.config.chat.history_page_size);
+            self.request_sequence = self.request_sequence.wrapping_add(1);
+            chat.begin_recent(self.request_sequence, self.config.chat.history_page_size);
             out.push(Effect::Discord(Command::History {
+                request: self.request_sequence,
                 channel: id,
                 before: None,
                 limit: self.config.chat.history_page_size,
@@ -428,14 +430,16 @@ impl AppState {
                 }
                 if n < 0
                     && self.rooms.get(&channel).is_some_and(Room::history)
-                    && !chat.loading
+                    && chat.loading.is_none()
                     && !chat.exhausted
                     && let Some(oldest) =
                         chat.before.or_else(|| chat.messages.keys().next().copied())
                     && (chosen <= oldest || chat.messages.range(oldest..chosen).take(6).count() < 6)
                 {
-                    chat.loading = true;
+                    self.request_sequence = self.request_sequence.wrapping_add(1);
+                    chat.loading = Some(self.request_sequence);
                     out.push(Effect::Discord(Command::History {
+                        request: self.request_sequence,
                         channel,
                         before: Some(oldest),
                         limit: self.config.chat.history_page_size,

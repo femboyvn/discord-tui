@@ -343,7 +343,7 @@ fn temporary_outage_closes_voice_and_revalidates_access_before_restoring_a_draft
     assert!(!app.room().unwrap().writable());
     assert!(app.chat().unwrap().messages.is_empty());
     assert!(app.dispatch(Action::Send).is_empty());
-    app.observe(AppEvent::Sent(late.clone()));
+    app.observe(AppEvent::Sent(1, late.clone()));
     app.observe(AppEvent::Incoming(late));
     assert!(app.chat().unwrap().messages.is_empty());
 
@@ -397,6 +397,7 @@ fn reconnect_refreshes_messages_without_overwriting_new_gateway_edits() {
     app.observe(AppEvent::Connected(false));
     app.observe(AppEvent::Connected(true));
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chat().unwrap().loading.unwrap(),
         channel,
         messages: vec![latest.clone()],
         more: true,
@@ -415,6 +416,7 @@ fn reconnect_refreshes_messages_without_overwriting_new_gateway_edits() {
         reactions: None,
     });
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chat().unwrap().loading.unwrap(),
         channel,
         messages: vec![latest],
         more: true,
@@ -434,6 +436,7 @@ fn reconnect_also_refreshes_dms_and_inactive_conversations_on_next_open() {
         matches!(effects.as_slice(),[Effect::Discord(Command::History{channel, before:None,..})] if *channel==mock::GENERAL)
     );
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chat().unwrap().loading.unwrap(),
         channel: mock::GENERAL,
         messages: vec![],
         more: false,
@@ -442,6 +445,7 @@ fn reconnect_also_refreshes_dms_and_inactive_conversations_on_next_open() {
     app.guilds.clear();
     app.dispatch(Action::Open(id));
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chat().unwrap().loading.unwrap(),
         channel: id,
         messages: vec![],
         more: false,

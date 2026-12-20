@@ -228,7 +228,7 @@ impl Canvas<'_, '_> {
         if let Some(chat) = chat.filter(|c| !c.messages.is_empty()) {
             self.timeline(body, app, chat);
         } else {
-            let info = if chat.is_some_and(|c| c.loading) {
+            let info = if chat.is_some_and(|c| c.loading.is_some()) {
                 "Loading messages…"
             } else if !room.history() {
                 "History unavailable"

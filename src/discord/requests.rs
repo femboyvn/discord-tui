@@ -60,6 +60,7 @@ impl Rest {
         let http = &self.http;
         let event = match cmd {
             History {
+                request,
                 channel,
                 before,
                 limit,
@@ -74,12 +75,14 @@ impl Rest {
                 }
                 let page = channel.messages(http, query).await?;
                 AppEvent::HistoryLoaded {
+                    request,
                     channel,
                     more: page.len() == limit as usize,
                     messages: page.iter().map(convert::message).collect(),
                 }
             }
             Send {
+                request,
                 channel,
                 draft,
                 allow_mass_mentions,
@@ -106,7 +109,7 @@ impl Rest {
                         .send_message(http, messages::create(channel, &draft, allow_mass_mentions))
                         .await?
                 };
-                AppEvent::Sent(convert::message(&msg))
+                AppEvent::Sent(request, convert::message(&msg))
             }
             React {
                 channel,
@@ -174,8 +177,12 @@ impl Rest {
 impl Command {
     pub fn failure(&self) -> AppEvent {
         match self {
-            Self::Send { channel, .. } => AppEvent::SendFailed(*channel),
-            Self::History { channel, .. } => AppEvent::HistoryFailed(*channel),
+            Self::Send {
+                request, channel, ..
+            } => AppEvent::SendFailed(*request, *channel),
+            Self::History {
+                request, channel, ..
+            } => AppEvent::HistoryFailed(*request, *channel),
             Self::OpenDm(_) | Self::ResolveDm(_) => AppEvent::Notice("Could not open this DM"),
             Self::Moderate(_) => AppEvent::Notice("Action failed · check permission and target"),
             Self::Archives(_) => AppEvent::Notice("Archive unavailable"),

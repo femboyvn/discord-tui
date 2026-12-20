@@ -41,6 +41,9 @@ pub struct Call {
 pub struct AppState {
     pub config: Config,
     pub demo: bool,
+    // Kept outside the timeline so deleting and recreating a channel never
+    // reuses the identity of an outstanding history or send request.
+    pub(super) request_sequence: u64,
     pub(super) test_sequence: u64,
     pub active_test: Option<u64>,
     pub voice_disabled: bool,
@@ -79,6 +82,7 @@ impl AppState {
         Self {
             config,
             demo: false,
+            request_sequence: 0,
             test_sequence: 0,
             active_test: None,
             voice_disabled: false,

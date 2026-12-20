@@ -4,14 +4,22 @@ use crate::app::{AppEvent, Command};
 pub fn respond(app: &AppState, cmd: Command) -> Vec<AppEvent> {
     use AppEvent::*;
     vec![match cmd {
-        Command::History { channel, .. } => HistoryLoaded {
+        Command::History {
+            request, channel, ..
+        } => HistoryLoaded {
+            request,
             channel,
             messages: vec![],
             more: false,
         },
-        Command::Send { channel, draft, .. } => {
+        Command::Send {
+            request,
+            channel,
+            draft,
+            ..
+        } => {
             let Some(chat) = app.chats.get(&channel) else {
-                return vec![SendFailed(channel)];
+                return vec![SendFailed(request, channel)];
             };
             if let Some(id) = draft.edit {
                 let Some(mut m) = chat
@@ -20,11 +28,11 @@ pub fn respond(app: &AppState, cmd: Command) -> Vec<AppEvent> {
                     .filter(|m| m.author.id == BOT)
                     .cloned()
                 else {
-                    return vec![SendFailed(channel)];
+                    return vec![SendFailed(request, channel)];
                 };
                 m.edited = true;
                 m.body = draft.text;
-                Sent(m)
+                Sent(request, m)
             } else {
                 let id = chat
                     .messages
@@ -40,7 +48,7 @@ pub fn respond(app: &AppState, cmd: Command) -> Vec<AppEvent> {
                     .reply
                     .and_then(|id| chat.messages.get(&id))
                     .map(|m| format!("{}    {}", m.author.name, m.body));
-                Sent(m)
+                Sent(request, m)
             }
         }
         Command::Moderate(request) if app.permitted(request) => Moderated(request),

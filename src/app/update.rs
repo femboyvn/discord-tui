@@ -48,6 +48,7 @@ impl AppState {
                     if reconnect {
                         for chat in self.chats.values_mut() {
                             chat.loaded = false;
+                            chat.fail_page();
                         }
                         self.load_current_history(&mut out);
                     }
@@ -266,7 +267,7 @@ impl AppState {
             Updated(msg) => {
                 if let Some(chat) = self.chats.get_mut(&msg.channel)
                     && !chat.deleted.contains(&msg.id)
-                    && (chat.live_message(msg.id).is_some() || chat.loading)
+                    && (chat.live_message(msg.id).is_some() || chat.loading.is_some())
                 {
                     chat.messages.insert(msg.id, msg);
                 }
@@ -277,30 +278,37 @@ impl AppState {
                 }
             }
             HistoryLoaded {
+                request,
                 channel,
                 messages,
                 more,
             } => {
                 if self.rooms.get(&channel).is_some_and(|r| r.history())
                     && let Some(chat) = self.chats.get_mut(&channel)
+                    && chat.loading == Some(request)
                 {
                     chat.finish_page(channel, messages, more);
                 }
             }
-            HistoryFailed(channel) => {
-                if let Some(chat) = self.chats.get_mut(&channel) {
+            HistoryFailed(request, channel) => {
+                if let Some(chat) = self.chats.get_mut(&channel)
+                    && chat.loading == Some(request)
+                {
                     chat.fail_page();
+                    if self.channel == Some(channel) {
+                        self.status = "History unavailable · reopen to retry".into();
+                    }
                 }
-                self.status = "History unavailable · reopen to retry".into();
             }
-            Sent(msg) => {
+            Sent(request, msg) => {
                 if self
                     .rooms
                     .get(&msg.channel)
                     .is_some_and(|r| r.chat_access())
                     && let Some(chat) = self.chats.get_mut(&msg.channel)
+                    && let Some((_, sent)) = chat.sending.take_if(|(id, _)| *id == request)
                 {
-                    if chat.sending.take().is_some_and(|sent| sent == chat.draft) {
+                    if sent == chat.draft {
                         chat.draft = chat.suspended.take().unwrap_or_default();
                     }
                     if !chat.deleted.contains(&msg.id) {
@@ -310,11 +318,12 @@ impl AppState {
                     chat.selected = None;
                 }
             }
-            SendFailed(channel) => {
-                if let Some(chat) = self.chats.get_mut(&channel) {
-                    chat.sending = None;
+            SendFailed(request, channel) => {
+                if let Some(chat) = self.chats.get_mut(&channel)
+                    && chat.sending.take_if(|(id, _)| *id == request).is_some()
+                {
+                    self.status = "Send failed · draft kept".into();
                 }
-                self.status = "Send failed · draft kept".into();
             }
             OpenDm(room) => {
                 let id = room.id;

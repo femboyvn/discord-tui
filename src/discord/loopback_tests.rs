@@ -159,6 +159,7 @@ async fn verified_dm_reply_routes_to_the_selected_message_without_mass_mentions(
     reply.channel_id = channel;
     reply.content = "Synthetic reply".into();
     let command = Command::Send {
+        request: 42,
         channel,
         draft: Draft {
             text: reply.content.clone(),
@@ -179,5 +180,5 @@ async fn verified_dm_reply_routes_to_the_selected_message_without_mass_mentions(
         _ => panic!("unexpected synthetic request {request}"),
     })
     .await;
-    assert!(matches!(result,Some(AppEvent::Sent(m)) if m.id==reply.id && m.channel==channel));
+    assert!(matches!(result,Some(AppEvent::Sent(42,m)) if m.id==reply.id && m.channel==channel));
 }

@@ -14,11 +14,12 @@ fn first_page_then_older_pages_are_deduplicated_without_stealing_focus() {
     app.chats.remove(&ch);
     let effects = app.dispatch(Action::Open(ch));
     assert!(
-        matches!(effects.as_slice(),[Effect::Discord(Command::History{channel,before:None,limit:50})] if *channel==ch)
+        matches!(effects.as_slice(),[Effect::Discord(Command::History{channel,before:None,limit:50,..})] if *channel==ch)
     );
     assert!(app.dispatch(Action::Open(ch)).is_empty());
     app.observe(AppEvent::Incoming(msg(ch, 30, "new")));
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
         channel: ch,
         messages: vec![msg(ch, 30, "old"), msg(ch, 20, "second")],
         more: true,
@@ -33,6 +34,7 @@ fn first_page_then_older_pages_are_deduplicated_without_stealing_focus() {
     app.dispatch(Action::Open(ChannelId::new(102)));
     app.observe(AppEvent::Deleted(ch, MessageId::new(19)));
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
         channel: ch,
         messages: vec![
             msg(ch, 20, "overlap"),
@@ -106,6 +108,62 @@ fn demo_supports_send_edit_reaction_and_confirmed_delete() {
 }
 
 #[test]
+fn reconnect_replaces_an_inflight_page_and_ignores_the_previous_result() {
+    let mut app = mock::demo();
+    app.observe(AppEvent::Connected(false));
+    let Effect::Discord(old) = app.observe(AppEvent::Connected(true)).remove(0) else {
+        panic!("expected history")
+    };
+    let failure = old.failure();
+    let stale = mock::respond(&app, old);
+    app.observe(AppEvent::Connected(false));
+    let fresh = app.observe(AppEvent::Connected(true));
+    assert!(matches!(
+        fresh.as_slice(),
+        [Effect::Discord(Command::History { before: None, .. })]
+    ));
+    app.observe(failure);
+    app.observe_batch(stale);
+    assert_eq!(app.chat().unwrap().messages.len(), 6);
+    assert!(app.status.is_empty());
+    complete(&mut app, fresh);
+    assert!(app.chat().unwrap().messages.is_empty());
+}
+
+#[test]
+fn old_send_responses_cannot_complete_a_new_send_after_access_returns() {
+    let mut app = mock::demo();
+    let gid = app.guild.unwrap();
+    type_text(&mut app, "iretry");
+    let Effect::Discord(old) = key(&mut app, Enter).remove(0) else {
+        panic!("expected send")
+    };
+    let failure = old.failure();
+    let stale = mock::respond(&app, old);
+    app.observe(AppEvent::GuildUnavailable(gid));
+    let mut restored = mock::demo();
+    let guild = restored.guilds.remove(&gid).unwrap();
+    let rooms = restored
+        .rooms
+        .into_values()
+        .filter(|r| r.guild == Some(gid))
+        .collect();
+    app.observe(AppEvent::GuildLoaded(Box::new(guild), rooms));
+    let fresh = app.dispatch(Action::Send);
+    assert!(matches!(
+        fresh.as_slice(),
+        [Effect::Discord(Command::Send { .. })]
+    ));
+    app.observe_batch(stale);
+    app.observe(failure);
+    assert_eq!(app.chat().unwrap().draft.text, "retry");
+    assert!(app.chat().unwrap().messages.is_empty());
+    assert!(app.dispatch(Action::Send).is_empty());
+    complete(&mut app, fresh);
+    assert!(app.chat().unwrap().draft.text.is_empty());
+}
+
+#[test]
 fn delayed_send_or_failure_does_not_erase_newer_input() {
     let mut app = mock::demo();
     type_text(&mut app, "ihello");
@@ -114,7 +172,10 @@ fn delayed_send_or_failure_does_not_erase_newer_input() {
     complete(&mut app, sent);
     assert_eq!(app.chat().unwrap().draft.text, "hello world");
     assert!(!key(&mut app, Enter).is_empty());
-    app.observe(AppEvent::SendFailed(mock::GENERAL));
+    app.observe(AppEvent::SendFailed(
+        app.chat().unwrap().sending.as_ref().unwrap().0,
+        mock::GENERAL,
+    ));
     assert_eq!(app.chat().unwrap().draft.text, "hello world");
     assert!(!key(&mut app, Enter).is_empty());
 }
@@ -256,6 +317,7 @@ fn a_fully_deleted_history_page_still_allows_pagination() {
     app.dispatch(Action::Open(ch));
     app.observe(AppEvent::Deleted(ch, MessageId::new(100)));
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
         channel: ch,
         messages: vec![msg(ch, 100, "removed")],
         more: true,
@@ -322,6 +384,7 @@ fn a_missed_page_after_reconnect_is_fetched_before_the_oldest_cached_message() {
     app.observe(AppEvent::Connected(false));
     app.observe(AppEvent::Connected(true));
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
         channel: ch,
         messages: (100..150).map(|id| msg(ch, id, "missed")).collect(),
         more: true,
@@ -331,6 +394,7 @@ fn a_missed_page_after_reconnect_is_fetched_before_the_oldest_cached_message() {
         matches!(effects.as_slice(), [Effect::Discord(Command::History{before:Some(id),..})] if *id==MessageId::new(100))
     );
     app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
         channel: ch,
         messages: (50..100).map(|id| msg(ch, id, "older")).collect(),
         more: true,

@@ -3,11 +3,13 @@ use crate::models::*;
 
 pub enum Command {
     History {
+        request: u64,
         channel: ChannelId,
         before: Option<MessageId>,
         limit: u8,
     },
     Send {
+        request: u64,
         channel: ChannelId,
         draft: Draft,
         allow_mass_mentions: bool,
@@ -80,13 +82,14 @@ pub enum AppEvent {
     },
     Deleted(ChannelId, MessageId),
     HistoryLoaded {
+        request: u64,
         channel: ChannelId,
         messages: Vec<Message>,
         more: bool,
     },
-    HistoryFailed(ChannelId),
-    Sent(Message),
-    SendFailed(ChannelId),
+    HistoryFailed(u64, ChannelId),
+    Sent(u64, Message),
+    SendFailed(u64, ChannelId),
     OpenDm(Room),
     Archived(ChannelId, Vec<Room>),
     Typing(ChannelId, User),

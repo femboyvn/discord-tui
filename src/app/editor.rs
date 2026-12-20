@@ -136,8 +136,10 @@ impl AppState {
                     return None;
                 }
                 let draft = chat.draft.clone();
-                chat.sending = Some(draft.clone());
+                self.request_sequence = self.request_sequence.wrapping_add(1);
+                chat.sending = Some((self.request_sequence, draft.clone()));
                 return Some(Effect::Discord(Command::Send {
+                    request: self.request_sequence,
                     channel,
                     draft,
                     allow_mass_mentions: self.config.chat.allow_mass_mentions,

@@ -296,7 +296,7 @@ pub struct Timeline {
     pub messages: BTreeMap<MessageId, Message>,
     pub deleted: HashSet<MessageId>,
     pub loaded: bool,
-    pub loading: bool,
+    pub loading: Option<u64>,
     /// Pagination follows the REST cursor, even across a gap in the cache.
     pub(crate) before: Option<MessageId>,
     pub(crate) visited: bool,
@@ -309,7 +309,7 @@ pub struct Timeline {
     pub selected: Option<MessageId>,
     pub offset: u16,
     pub draft: Draft,
-    pub sending: Option<Draft>,
+    pub sending: Option<(u64, Draft)>,
     pub suspended: Option<Draft>,
     pub last_typing: Option<Instant>,
     pub typing: HashMap<UserId, (String, Instant)>,
@@ -343,8 +343,8 @@ impl Timeline {
         self.messages.insert(id, msg);
     }
 
-    pub(crate) fn begin_recent(&mut self, limit: u8) {
-        self.loading = true;
+    pub(crate) fn begin_recent(&mut self, request: u64, limit: u8) {
+        self.loading = Some(request);
         self.refreshing = Some(
             self.messages
                 .keys()
@@ -392,13 +392,13 @@ impl Timeline {
             }
         }
         self.loaded = true;
-        self.loading = false;
+        self.loading = None;
         self.before = oldest;
         self.exhausted = !more || oldest.is_none();
     }
 
     pub(crate) fn fail_page(&mut self) {
-        self.loading = false;
+        self.loading = None;
         self.refreshing = None;
     }
 
