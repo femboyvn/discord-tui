@@ -4,11 +4,19 @@ use crate::{
     models::{Room, User as UiUser},
 };
 use serenity::{all::*, async_trait};
-use tokio::sync::mpsc::Sender;
+use std::collections::HashSet;
+use tokio::sync::{Mutex, mpsc::Sender};
+
+#[derive(Default)]
+pub(super) struct ShardLinks {
+    interrupted: HashSet<ShardId>,
+    online: bool,
+}
 
 pub(super) struct Gateway {
     pub events: Sender<Event>,
     pub bot: UserId,
+    pub links: Mutex<ShardLinks>,
     #[cfg(feature = "voice")]
     pub voice: Option<crate::voice::VoiceBridge>,
 }
@@ -16,6 +24,28 @@ pub(super) struct Gateway {
 impl Gateway {
     async fn emit(&self, event: Event) {
         let _ = self.events.send(event).await;
+    }
+
+    async fn shard_connected(&self, shard: ShardId, ready: bool) {
+        // A Ready or Resume applies to just one shard. Serialize these
+        // infrequent notifications so a different shard cannot reopen
+        // operations or the microphone during an ongoing outage.
+        let mut links = self.links.lock().await;
+        if ready {
+            links.interrupted.remove(&shard);
+        } else {
+            links.interrupted.insert(shard);
+        }
+        let online = links.interrupted.is_empty();
+        if online == links.online {
+            return;
+        }
+        links.online = online;
+        #[cfg(feature = "voice")]
+        if let Some(v) = &self.voice {
+            v.gateway(online);
+        }
+        self.emit(Event::Connected(online)).await;
     }
 
     async fn catalog(&self, ctx: &Context, id: GuildId) {
@@ -69,27 +99,15 @@ impl EventHandler for Gateway {
             guilds: ready.guilds.into_iter().map(|g| g.id).collect(),
         })
         .await;
-        self.emit(Event::Connected(true)).await;
-        #[cfg(feature = "voice")]
-        if let Some(v) = &self.voice {
-            v.gateway(true);
-        }
+        self.shard_connected(ShardId(shard), true).await;
     }
-    async fn resume(&self, _: Context, _: ResumedEvent) {
-        self.emit(Event::Connected(true)).await;
-        #[cfg(feature = "voice")]
-        if let Some(v) = &self.voice {
-            v.gateway(true);
-        }
+    async fn resume(&self, ctx: Context, _: ResumedEvent) {
+        self.shard_connected(ctx.shard_id, true).await;
     }
 
     async fn shard_stage_update(&self, _: Context, event: ShardStageUpdateEvent) {
         if event.old == ConnectionStage::Connected && event.new != ConnectionStage::Connected {
-            #[cfg(feature = "voice")]
-            if let Some(v) = &self.voice {
-                v.gateway(false);
-            }
-            self.emit(Event::Connected(false)).await;
+            self.shard_connected(event.shard_id, false).await;
         }
     }
 
@@ -344,5 +362,33 @@ impl EventHandler for Gateway {
             .or_else(|| ctx.cache.user(ev.user_id).map(|u| convert::user(&u)))
             .unwrap_or_else(|| UiUser::unnamed(ev.user_id));
         self.emit(Event::Typing(ev.channel_id, user)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unrelated_shards_cannot_resume_an_interrupted_session() {
+        let (events, mut rx) = tokio::sync::mpsc::channel(16);
+        let gateway = Gateway {
+            events,
+            bot: crate::mock::BOT,
+            links: Mutex::default(),
+            #[cfg(feature = "voice")]
+            voice: None,
+        };
+        gateway.shard_connected(ShardId(1), true).await;
+        assert!(matches!(rx.try_recv(), Ok(Event::Connected(true))));
+        gateway.shard_connected(ShardId(1), false).await;
+        assert!(matches!(rx.try_recv(), Ok(Event::Connected(false))));
+        gateway.shard_connected(ShardId(2), true).await;
+        assert!(rx.try_recv().is_err());
+        gateway.shard_connected(ShardId(2), false).await;
+        gateway.shard_connected(ShardId(1), true).await;
+        assert!(rx.try_recv().is_err());
+        gateway.shard_connected(ShardId(2), true).await;
+        assert!(matches!(rx.try_recv(), Ok(Event::Connected(true))));
     }
 }

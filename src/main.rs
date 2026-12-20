@@ -181,26 +181,33 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
             }
         }
         tokio::select! {
-            event=terminal.next()=>{
+            event = terminal.next() => {
                 use crossterm::event::{Event, MouseEvent, MouseEventKind};
                 let event = event?;
-                redraw = !matches!(event, Event::Mouse(MouseEvent {kind: MouseEventKind::Moved, ..}));
-                out.extend(input::handle(&mut app,&view,event));
+                redraw = !matches!(
+                    event,
+                    Event::Mouse(MouseEvent { kind: MouseEventKind::Moved, .. })
+                );
+                out.extend(input::handle(&mut app, &view, event));
             }
-            count=incoming.recv_many(&mut batch, 128)=>{
-                if count == 0 {break;}
+            count = incoming.recv_many(&mut batch, 128) => {
+                if count == 0 {
+                    break;
+                }
                 for event in &batch {
-                    if let AppEvent::Fatal(reason) = event {anyhow::bail!(*reason);}
+                    if let AppEvent::Fatal(reason) = event {
+                        anyhow::bail!(*reason);
+                    }
                 }
                 out.extend(app.observe_batch(batch.drain(..)));
-                redraw=true;
+                redraw = true;
             }
-            _=tick.tick()=>{
-                redraw=app.tick() || terminal.screen.size()?!=last_size;
+            _ = tick.tick() => {
+                redraw = app.tick() || terminal.screen.size()? != last_size;
                 if cli.demo && app.call.connected {
-                    demo_tick=demo_tick.wrapping_add(1);
-                    mock::activity(&mut app,demo_tick);
-                    redraw=true;
+                    demo_tick = demo_tick.wrapping_add(1);
+                    mock::activity(&mut app, demo_tick);
+                    redraw = true;
                 }
             }
         }

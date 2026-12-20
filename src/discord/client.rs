@@ -100,12 +100,13 @@ async fn run(
     {
         return Ok(());
     }
-    tracing::info!(target:"discord_tui","Bot authenticated");
+    tracing::info!(target: "discord_tui", "Bot authenticated");
     let handler = Gateway {
         #[cfg(feature = "voice")]
         voice: voice.clone(),
         events: events.clone(),
         bot,
+        links: Default::default(),
     };
     let builder = ClientBuilder::new_with_http(http, intents()).event_handler(handler);
     #[cfg(feature = "voice")]
@@ -127,8 +128,11 @@ async fn run(
     };
     let shards = client.shard_manager.clone();
     tokio::select! {
-        result=client.start_autosharded()=>{result.map_err(classify)?;return Err("Discord session closed");}
-        ()=worker(rest,events,commands)=>shards.shutdown_all().await,
+        result = client.start_autosharded() => {
+            result.map_err(classify)?;
+            return Err("Discord session closed");
+        }
+        () = worker(rest, events, commands) => shards.shutdown_all().await,
     }
     Ok(())
 }
@@ -137,20 +141,22 @@ async fn worker(rest: Rest, events: mpsc::Sender<AppEvent>, mut commands: mpsc::
     let mut requests = JoinSet::new();
     loop {
         tokio::select! {
-            ()=events.closed()=>break,
-            Some(result)=requests.join_next(),if !requests.is_empty()=>{
-                if result.is_err() {let _=events.send(AppEvent::Fatal("Discord worker stopped unexpectedly")).await;break;}
+            () = events.closed() => break,
+            Some(result) = requests.join_next(), if !requests.is_empty() => {
+                if result.is_err() {
+                    let _ = events.send(AppEvent::Fatal("Discord worker stopped unexpectedly")).await;
+                    break;
+                }
             }
-            command=commands.recv(),if requests.len()<8=>{
-                let Some(command)=command else {break;};
-                let rest=rest.clone();
-                let events=events.clone();
+            command = commands.recv(), if requests.len() < 8 => {
+                let Some(command) = command else { break };
+                let rest = rest.clone();
+                let events = events.clone();
                 requests.spawn(async move {
-                    let failure=command.failure();
-                    let event=match rest.execute(command).await {
-                        Ok(event)=>event,Err(_)=>Some(failure),
-                    };
-                    if let Some(ev)=event {let _=events.send(ev).await;}
+                    let failure = command.failure();
+                    if let Some(event) = rest.execute(command).await.unwrap_or(Some(failure)) {
+                        let _ = events.send(event).await;
+                    }
                 });
             }
         }

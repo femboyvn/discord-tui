@@ -37,9 +37,9 @@ pub async fn run(bridge: VoiceBridge, events: mpsc::Sender<AppEvent>) {
         // Replacing the requested channel cancels even a pending join.
         // Teardown runs before starting the next call, including across guilds.
         let result = tokio::select! {
-            result=connect(&bridge,&events,target.clone())=>Some(result),
-            _=requests.changed()=>None,
-            _=events.closed()=>None,
+            result = connect(&bridge, &events, target.clone()) => Some(result),
+            _ = requests.changed() => None,
+            _ = events.closed() => None,
         };
         target.gate.fault();
         if let Some(call) = bridge.manager.get(target.guild) {
@@ -342,44 +342,50 @@ impl Connection<'_> {
         let session = self.target.session;
         loop {
             tokio::select! {
-                result=self.target.settings.changed()=>{
-                    result.map_err(|_|OFFLINE)?;
+                result = self.target.settings.changed() => {
+                    result.map_err(|_| OFFLINE)?;
                     self.update().await?;
                 }
-                result=online.changed()=>{
-                    result.map_err(|_|OFFLINE)?;
-                    self.resume(Link::Online,&mut online).await?;
+                result = online.changed() => {
+                    result.map_err(|_| OFFLINE)?;
+                    self.resume(Link::Online, &mut online).await?;
                 }
-                result=link.changed()=>{
-                    result.map_err(|_|FAILED)?;
-                    let state=*link.borrow_and_update();
-                    self.resume(state,&mut online).await?;
+                result = link.changed() => {
+                    result.map_err(|_| FAILED)?;
+                    let state = *link.borrow_and_update();
+                    self.resume(state, &mut online).await?;
                 }
-                _=heartbeat.tick()=>{
-                    if let Ok(Some(ms))=self.ctx.heartbeat(&self.target).await {
-                        let _=self.events.try_send(AppEvent::Voice(VoiceEvent::Latency{session,ms}));
+                _ = heartbeat.tick() => {
+                    if let Ok(Some(ms)) = self.ctx.heartbeat(&self.target).await {
+                        let _ = self.events.try_send(AppEvent::Voice(VoiceEvent::Latency { session, ms }));
                     }
                 }
-                _=meter.tick()=>{
-                    let audio=self.audio.as_ref().ok_or(NO_DEVICE)?;
+                _ = meter.tick() => {
+                    let audio = self.audio.as_ref().ok_or(NO_DEVICE)?;
                     if audio.levels.failed() {
-                        if !self.settings.devices.auto_reconnect {return Err(NO_DEVICE);}
+                        if !self.settings.devices.auto_reconnect {
+                            return Err(NO_DEVICE);
+                        }
                         self.reset_devices().await?;
                         continue;
                     }
-                    let value=audio.levels.meter();
-                    if level!=Some(value) && self.events.try_send(AppEvent::Voice(VoiceEvent::Level{session,value})).is_ok(){
-                        level=Some(value);
+                    let value = audio.levels.meter();
+                    let event = VoiceEvent::Level { session, value };
+                    if level != Some(value) && self.events.try_send(AppEvent::Voice(event)).is_ok() {
+                        level = Some(value);
                     }
-                    let stalled={
-                        let state=self.rx.playout.lock().map_err(|_|FAILED)?;
-                        if state.speaking!=speaking && self.events.try_send(AppEvent::Voice(VoiceEvent::Speaking{session,users:state.speaking.clone()})).is_ok() {
-                            speaking.clone_from(&state.speaking);
+                    let stalled = {
+                        let state = self.rx.playout.lock().map_err(|_| FAILED)?;
+                        if state.speaking != speaking {
+                            let event = VoiceEvent::Speaking { session, users: state.speaking.clone() };
+                            if self.events.try_send(AppEvent::Voice(event)).is_ok() {
+                                speaking.clone_from(&state.speaking);
+                            }
                         }
-                        state.last_tick.elapsed()>Duration::from_secs(2)
+                        state.last_tick.elapsed() > Duration::from_secs(2)
                     };
                     if stalled {
-                        self.resume(Link::Disconnected,&mut online).await?;
+                        self.resume(Link::Disconnected, &mut online).await?;
                     }
                 }
             }

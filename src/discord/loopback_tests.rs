@@ -34,9 +34,9 @@ async fn exchange(
     let mut task = tokio::spawn(async move { rest.execute(cmd).await.ok().flatten() });
     timeout(Duration::from_secs(8),async {
         loop {
-            let stream=tokio::select! {
-                result=&mut task=>return result.unwrap(),
-                socket=listener.accept()=>socket.unwrap().0,
+            let stream = tokio::select! {
+                result = &mut task => return result.unwrap(),
+                socket = listener.accept() => socket.unwrap().0,
             };
             let mut socket=BufReader::new(stream);
             let mut first=String::new();
