@@ -4,12 +4,12 @@ use crate::{
     models::{Room, User as UiUser},
 };
 use serenity::{all::*, async_trait};
-use std::collections::HashSet;
+use std::{collections::HashMap, time::Duration};
 use tokio::sync::{Mutex, mpsc::Sender};
 
 #[derive(Default)]
 pub(super) struct ShardLinks {
-    interrupted: HashSet<ShardId>,
+    connected: HashMap<ShardId, bool>,
     online: bool,
 }
 
@@ -31,12 +31,17 @@ impl Gateway {
         // infrequent notifications so a different shard cannot reopen
         // operations or the microphone during an ongoing outage.
         let mut links = self.links.lock().await;
-        if ready {
-            links.interrupted.remove(&shard);
-        } else {
-            links.interrupted.insert(shard);
+        let was_ready = links.connected.insert(shard, ready);
+        // A heartbeat failure or fast Resume can bypass Serenity's stage
+        // callback. The second Ready/Resume is itself evidence of a gap.
+        if ready && was_ready == Some(true) {
+            self.publish(&mut links, false).await;
         }
-        let online = links.interrupted.is_empty();
+        let online = links.connected.values().all(|&up| up);
+        self.publish(&mut links, online).await;
+    }
+
+    async fn publish(&self, links: &mut ShardLinks, online: bool) {
         if online == links.online {
             return;
         }
@@ -46,6 +51,33 @@ impl Gateway {
             v.gateway(online);
         }
         self.emit(Event::Connected(online)).await;
+    }
+
+    // Restarted runners can disappear without emitting a stage change.
+    // Poll for loss only. A replacement must still send Ready or Resume.
+    pub async fn monitor(&self, manager: &ShardManager) {
+        let mut timer = tokio::time::interval(Duration::from_millis(100));
+        timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            timer.tick().await;
+            self.check_runners(&manager.runners).await;
+        }
+    }
+
+    async fn check_runners(&self, runners: &Mutex<HashMap<ShardId, ShardRunnerInfo>>) {
+        let mut links = self.links.lock().await;
+        let Ok(runners) = runners.try_lock() else {
+            return;
+        };
+        for (shard, connected) in &mut links.connected {
+            *connected &= runners
+                .get(shard)
+                .is_some_and(|r| r.stage == ConnectionStage::Connected);
+        }
+        drop(runners);
+        if links.connected.values().any(|&up| !up) {
+            self.publish(&mut links, false).await;
+        }
     }
 
     async fn catalog(&self, ctx: &Context, id: GuildId) {
@@ -369,9 +401,8 @@ impl EventHandler for Gateway {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn unrelated_shards_cannot_resume_an_interrupted_session() {
-        let (events, mut rx) = tokio::sync::mpsc::channel(16);
+    fn gateway() -> (Gateway, tokio::sync::mpsc::Receiver<Event>) {
+        let (events, rx) = tokio::sync::mpsc::channel(16);
         let gateway = Gateway {
             events,
             bot: crate::mock::BOT,
@@ -379,6 +410,51 @@ mod tests {
             #[cfg(feature = "voice")]
             voice: None,
         };
+        (gateway, rx)
+    }
+
+    #[tokio::test]
+    async fn repeated_ready_without_a_stage_change_still_mutes_and_refreshes() {
+        let (gateway, mut rx) = gateway();
+        let mut app = crate::mock::demo();
+        app.call.unmuted = true;
+        app.call.transmitting = true;
+        assert!(app.call.gate.start());
+        gateway.shard_connected(ShardId(0), true).await;
+        assert!(matches!(rx.try_recv(), Ok(Event::Connected(true))));
+        // The runner re-identified after a failed heartbeat. No stage
+        // callback was delivered before the second Ready.
+        gateway.shard_connected(ShardId(0), true).await;
+        let mut effects = vec![];
+        while let Ok(event) = rx.try_recv() {
+            effects.extend(app.observe(event));
+        }
+        assert!(!app.call.unmuted && app.call.gate.ticket().is_none());
+        assert!(app.connected);
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            crate::app::Effect::Discord(crate::app::Command::History { before: None, .. })
+        )));
+    }
+
+    #[tokio::test]
+    async fn runner_loss_without_a_stage_callback_disarms_until_ready() {
+        let (gateway, mut rx) = gateway();
+        gateway.shard_connected(ShardId(1), true).await;
+        assert!(matches!(rx.try_recv(), Ok(Event::Connected(true))));
+        gateway.shard_connected(ShardId(2), true).await;
+        assert!(rx.try_recv().is_err());
+        gateway.check_runners(&Mutex::default()).await;
+        assert!(matches!(rx.try_recv(), Ok(Event::Connected(false))));
+        gateway.shard_connected(ShardId(2), true).await;
+        assert!(rx.try_recv().is_err());
+        gateway.shard_connected(ShardId(1), true).await;
+        assert!(matches!(rx.try_recv(), Ok(Event::Connected(true))));
+    }
+
+    #[tokio::test]
+    async fn unrelated_shards_cannot_resume_an_interrupted_session() {
+        let (gateway, mut rx) = gateway();
         gateway.shard_connected(ShardId(1), true).await;
         assert!(matches!(rx.try_recv(), Ok(Event::Connected(true))));
         gateway.shard_connected(ShardId(1), false).await;

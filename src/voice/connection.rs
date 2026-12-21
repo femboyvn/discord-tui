@@ -212,6 +212,7 @@ impl Connection<'_> {
             && !controls.deaf
             && audio.tap.is_some()
             && *self.bridge.online.borrow()
+            && self.ctx.heartbeat(&self.target).await.is_ok()
             && !audio.levels.failed()
             && self.ctx.present(&self.target, true)
             && self
@@ -356,8 +357,13 @@ impl Connection<'_> {
                     self.resume(state, &mut online).await?;
                 }
                 _ = heartbeat.tick() => {
-                    if let Ok(Some(ms)) = self.ctx.heartbeat(&self.target).await {
-                        let _ = self.events.try_send(AppEvent::Voice(VoiceEvent::Latency { session, ms }));
+                    match self.ctx.heartbeat(&self.target).await {
+                        Ok(Some(ms)) => {
+                            let _ = self.events.try_send(AppEvent::Voice(VoiceEvent::Latency { session, ms }));
+                        }
+                        Ok(None) => {}
+                        // The independent Gateway monitor handles recovery.
+                        Err(_) => self.pause("Gateway unavailable · muted").await?,
                     }
                 }
                 _ = meter.tick() => {

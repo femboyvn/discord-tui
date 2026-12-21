@@ -1,6 +1,7 @@
 use super::{convert, gateway::Gateway, intents, requests::Rest};
 use crate::app::{AppEvent, Command};
 use serenity::all::{ClientBuilder, GatewayError, Http};
+use std::sync::Arc;
 use tokio::{
     sync::mpsc,
     task::{JoinHandle, JoinSet},
@@ -101,14 +102,14 @@ async fn run(
         return Ok(());
     }
     tracing::info!(target: "discord_tui", "Bot authenticated");
-    let handler = Gateway {
+    let handler = Arc::new(Gateway {
         #[cfg(feature = "voice")]
         voice: voice.clone(),
         events: events.clone(),
         bot,
         links: Default::default(),
-    };
-    let builder = ClientBuilder::new_with_http(http, intents()).event_handler(handler);
+    });
+    let builder = ClientBuilder::new_with_http(http, intents()).event_handler_arc(handler.clone());
     #[cfg(feature = "voice")]
     let builder = if let Some(voice) = &voice {
         use songbird::SerenityInit;
@@ -133,6 +134,7 @@ async fn run(
             return Err("Discord session closed");
         }
         () = worker(rest, events, commands) => shards.shutdown_all().await,
+        () = handler.monitor(&shards) => return Err("Gateway monitor stopped"),
     }
     Ok(())
 }
