@@ -1,6 +1,6 @@
 # Coding conventions
 
-These are recommended Rust practices for implementing [PLAN.md](PLAN.md).
+These are Rust practices for maintaining [PLAN.md](PLAN.md)'s client.
 The plan defines product behavior. [CODEBASE.md](CODEBASE.md) describes
 module responsibilities.
 
@@ -11,7 +11,7 @@ module responsibilities.
   and `SCREAMING_SNAKE_CASE` for constants.
 - Keep items private until another module needs them. Prefer typed IDs for
   guilds, channels, users and messages so they cannot be confused.
-- Name actions for intent, such as `OpenChannel`, and events for observations,
+- Name actions for intent, such as `Action::Open`, and events for observations,
   such as `HistoryLoaded`. Include the relevant IDs in asynchronous results.
 - Use `Result` for fallible operations. Use thiserror for errors callers can
   handle and anyhow for startup and application context. Avoid panics on
@@ -27,7 +27,9 @@ module responsibilities.
   cells with Unicode-width. Provide true-color, 256-color and Unicode fallbacks.
 - Route keyboard and mouse through shared actions. Respect dialog and composer
   focus so typing a shortcut letter cannot trigger a moderation action.
-  Always handle transmission stop events, even with an overlay open.
+  Bind menu actions to IDs when the menu opens. Always handle transmission
+  stop events, even with an overlay open. Block hidden actions at the resize
+  notice.
 - Use the bindings in section 6 of [PLAN.md](PLAN.md). Confirm destructive
   actions with Yes/No. Start on No, let arrows select and Enter activate,
   support mouse clicks, confirm with Y and cancel with N or Esc.
@@ -61,16 +63,42 @@ Keep the default suite runnable without a token, network or audio device.
 
 ## Rust checks
 
-Run from the repository root once the manifest and lockfile exist and rustfmt
-and Clippy are installed.
+Run from the repository root using stable Rust with rustfmt and Clippy.
 
 ```sh
 cargo fmt --all -- --check
 cargo check --locked --all-targets
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
+cargo clippy --locked --all-targets --no-default-features -- -D warnings
+cargo test --locked --all-targets --no-default-features
+python3 tests/docs.py
 ```
 
-For interactive changes, also exercise the relevant behavior in a terminal.
-From phase 3 onward, use `cargo run --locked -- --demo` for offline checks.
-Track live Discord and audio validation separately in [HANDOFF.md](HANDOFF.md).
+The default tests run offline. The ignored tests below use a loopback REST
+server and a synthetic Linux ALSA device. They do not use Discord credentials
+or physical audio. Run them separately where those facilities are available.
+
+```sh
+cargo test --locked --lib loopback_tests -- --ignored
+ALSA_CONFIG_PATH="$PWD/tests/alsa-null.conf" cargo test --locked --lib synthetic_alsa -- --ignored
+```
+
+For interactive changes, exercise `cargo run --locked -- --demo` in a
+terminal. On Unix, `python3 tests/terminal.py` tests the last debug binary.
+Build and check the release executable separately.
+
+```sh
+cargo build --locked --release
+python3 tests/terminal.py target/release/discord-tui
+```
+
+The [screen tests](tests/screens.rs) render only synthetic data. After an
+intentional UI change, run
+`UPDATE_SNAPSHOTS=1 cargo test --locked --test screens`, inspect every
+changed [snapshot](tests/snapshots/) and run the tests again without the
+environment variable. The demo uses UTC for stable screenshots. Live chat
+uses the local time zone.
+
+Track authorized live Discord and audio validation separately in
+[HANDOFF.md](HANDOFF.md).

@@ -1,76 +1,101 @@
 # Technology stack
 
-These are the planned choices from [PLAN.md](PLAN.md) sections 4 and 7–9.
-Versions below are targets. No dependency resolution has been performed yet.
+[Cargo.toml](Cargo.toml) defines the Rust 2024 package and its optional
+`voice` feature, enabled by default. [Cargo.lock](Cargo.lock) pins the
+resolved dependencies. Use `--locked` for builds and tests. See
+[README.md](README.md) for the CLI and [HANDOFF.md](HANDOFF.md) for the
+platforms checked.
 
 ## Rust application
 
-Use Rust edition 2024 for the `discord-tui` binary. Commit `Cargo.lock` with
-the application. The plan leaves versions open where none are shown.
-
-| Component | Purpose |
+| Component | Use |
 | --- | --- |
-| Ratatui 0.30, Crossterm 0.29 | Terminal rendering, keyboard, mouse and focus events |
-| Tokio | Asynchronous runtime and channels |
-| Serenity 0.12 | Discord Gateway and REST |
-| Songbird 0.6.1 | Serenity voice integration with receive support and DAVE encryption |
-| CPAL, Rubato, Ringbuf | Device I/O, resampling and bounded buffers |
-| Clap | CLI parsing |
-| Serde, TOML, Serde JSON | Preference serialization and DM index |
-| Tracing | Diagnostics with sensitive fields excluded |
-| Nucleo-matcher, Unicode-width | Fuzzy matching and terminal cell measurement |
-| Thiserror, Anyhow | Typed errors and application error context |
+| Ratatui 0.30.2, Crossterm 0.29.0 | Terminal drawing, event stream, focus, mouse, bracketed paste and enhanced key events |
+| Tokio, futures-util, signal-hook | Service tasks, bounded event queues, latest-value controls and shutdown |
+| Serenity 0.12.5 | Bot authentication, Gateway, Discord cache and REST with rustls |
+| Songbird 0.6.1 | Serenity integration, voice transport, DAVE support and decoded voice reception |
+| CPAL 0.16, Rubato 0.16, Ringbuf 0.4, Symphonia 0.5 | Local audio, sample-rate conversion, bounded queues and PCM stream adaptation |
+| Clap, Serde, TOML, Serde JSON, dirs, tempfile | Launch options, validated preferences, platform directories and atomic DM index writes |
+| Nucleo-matcher, Unicode-width, Unicode-segmentation, Chrono | Fuzzy selection, terminal cell width, grapheme editing and time formatting |
+| Base64 | OSC 52 clipboard request for a user ID |
+| Thiserror, Anyhow, Tracing | Typed config errors, application errors and a credential-free authentication event |
 
-## Runtime modes
-
-The following CLI options are planned. See [HANDOFF.md](HANDOFF.md) for
-implementation status.
-
-| Invocation or option | Intended behavior |
-| --- | --- |
-| `discord-tui` | Authenticate the bot from `DISCORD_BOT_TOKEN` or a masked prompt |
-| `--demo` | Explore the offline interface without credentials from phase 3 |
-| `--guild <GUILD_ID>` | Select a server, optionally with `--channel <CHANNEL_ID>` |
-| `--config <PATH>` | Read a specified TOML file |
-| `--no-voice` | Use messaging and moderation without voice |
-| `--list-audio-devices` | Enumerate local audio devices |
-| `--help` | Display CLI usage |
+The default Linux build needs ALSA development headers. Install the Opus
+development package or use a CMake toolchain for the bundled library.
+`--no-voice` skips live audio at runtime. `--no-default-features` omits
+the audio dependencies at build time. Both builds have an offline demo
+with simulated voice controls. `--demo --no-voice` disables those controls.
 
 ## Discord integration
 
-The plan calls for these Gateway intents. Enable the three privileged intents
-in the Developer Portal and obtain approval where required.
+Serenity requests the following Gateway intents. Configure [privileged
+intents](https://docs.discord.com/developers/events/gateway#privileged-intents)
+in the Developer Portal. The app verifies the bot identity before starting
+the Gateway and checks the Gateway identity against the same bot ID.
 
 | Capability | Intents |
 | --- | --- |
 | Guild structure and voice | `GUILDS`, `GUILD_VOICE_STATES` |
-| Messages | `GUILD_MESSAGES`, `DIRECT_MESSAGES` |
+| Messaging | `GUILD_MESSAGES`, `DIRECT_MESSAGES` |
 | Reactions | `GUILD_MESSAGE_REACTIONS`, `DIRECT_MESSAGE_REACTIONS` |
 | Typing | `GUILD_MESSAGE_TYPING`, `DIRECT_MESSAGE_TYPING` |
 | Privileged content, roster and presence | `MESSAGE_CONTENT`, `GUILD_MEMBERS`, `GUILD_PRESENCES` |
 
-Request bot permissions by enabled feature using the list in section 9 of
-[PLAN.md](PLAN.md). Check effective channel access independently of intents.
-Disable unavailable operations while preserving permitted ones.
+Grant only the [permissions](https://docs.discord.com/developers/topics/permissions)
+needed in each server and channel. The app checks permission overwrites,
+role hierarchy and eligibility again for destructive actions.
+
+| Capability | Permissions to consider |
+| --- | --- |
+| Read and write | View Channels, Read Message History, Send Messages, Add Reactions |
+| Threads and posts | Send Messages in Threads, plus access to the parent and private thread membership where applicable |
+| Delete others' messages | Manage Messages |
+| Timeout, kick or ban | Moderate Members, Kick Members, Ban Members respectively |
+| Voice and voice-channel text | Connect, plus Speak for transmitting and text permissions for chat |
+| Voice moderation | Mute Members, Deafen Members, Move Members and access to the destination |
+
+[Thread access](https://docs.discord.com/developers/topics/threads) follows
+the parent channel. Manage Threads allows broader private archive access.
+The app handles forum and media parents as lists of thread conversations.
+A bot cannot enumerate a complete historical DM inbox at startup.
 
 ## Local data
 
-| Linux path | Contents |
-| --- | --- |
-| `~/.config/discord-tui/config.toml` | UI, chat, voice and storage preferences |
-| `~/.local/share/discord-tui/accounts/<bot_id>/dm-index.json` | DM channel and recipient IDs only |
+The paths below are relative to the platform directories reported by `dirs`.
 
-Use equivalent platform directories on Windows and macOS. Section 8 of
-[PLAN.md](PLAN.md) gives the example configuration, including disabled mass
-mentions, 50-message pages and `remember_dm_ids`. Keep tokens, messages,
-drafts and audio in memory only.
+| Platform | Preferences root | Data root |
+| --- | --- | --- |
+| Linux | `$XDG_CONFIG_HOME` or `~/.config` | `$XDG_DATA_HOME` or `~/.local/share` |
+| macOS | `~/Library/Application Support` | `~/Library/Application Support` |
+| Windows | `%APPDATA%` | `%LOCALAPPDATA%` |
+
+- Preferences use `discord-tui/config.toml` under the preferences root,
+  unless `--config` selects a file. The [example](examples/config.toml)
+  contains all fields. Unknown keys and invalid values fail without
+  echoing file contents. Supported page sizes range from 1 to 100.
+- The index uses `discord-tui/accounts/<bot_id>/dm-index.json` under the
+  data root. Only `channel_id` and `recipient_id` are serialized per record.
+  `remember_dm_ids = false` skips index operations. A malformed index is
+  left untouched.
+- No log subscriber or recording service is installed. Credentials, message
+  bodies, drafts and audio have no application storage format.
 
 ## Voice pipeline
 
-Process audio internally at 48 kHz with bounded buffers and separate
-callbacks. Capture via CPAL, resample with Rubato, apply mute and transmission
-controls, then send through Songbird/Opus. On receive, mix per-user streams
-with individual gain before CPAL playback. Keep recording out of scope.
+Songbird handles Discord's [voice connection and DAVE protocol](https://docs.discord.com/developers/topics/voice-connections).
+The driver receives mono PCM at 48 kHz. Playout uses speaking events to map
+stream identifiers to users. It applies local gains, sums speakers, clamps
+the result, resamples for the output device and fills a bounded 120 ms
+queue. An underrun produces silence. The output callback drains audio on
+deafen.
 
-Verify library compatibility and feature flags during integration. Live
-two-way validation requires local audio hardware and a second Discord participant.
+CPAL input is downmixed to mono. While transmission is enabled the client
+resamples to 48 kHz and queues up to four 20 ms frames. Each press has its
+own generation. Release, mute, focus loss, teardown or failure invalidates
+queued samples. A separate microphone test uses a closed gate or the
+active call's muted level meter. `GW` measures the Discord Gateway heartbeat.
+
+Voice devices stay on their own thread. Device or connection recovery
+requires a fresh unmute. Selecting a different chat leaves the one active
+voice connection in place. [CODEBASE.md](CODEBASE.md) describes ownership
+and communication between tasks.
