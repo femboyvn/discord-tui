@@ -23,7 +23,10 @@ pub enum Command {
     OpenDm(UserId),
     ResolveDm(crate::storage::DmIds),
     Typing(ChannelId),
-    Archives(ChannelId),
+    Archives {
+        request: u64,
+        parent: ChannelId,
+    },
     Moderate(Moderation),
 }
 
@@ -91,7 +94,12 @@ pub enum AppEvent {
     Sent(u64, Message),
     SendFailed(u64, ChannelId),
     OpenDm(Room),
-    Archived(ChannelId, Vec<Room>),
+    Archived {
+        request: u64,
+        parent: ChannelId,
+        rooms: Vec<Room>,
+    },
+    ArchiveFailed(u64, ChannelId),
     Typing(ChannelId, User),
     Moderated(Moderation),
     Notice(&'static str),

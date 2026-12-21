@@ -30,7 +30,7 @@ impl AppState {
                 | Action::Input(_)
         ) {
             self.opening_dm = None;
-            self.archive_parent = None;
+            self.archive_request = None;
         }
         if !matches!(action, Action::Hold(..) | Action::Focused(_)) {
             self.status.clear();
@@ -212,7 +212,8 @@ impl AppState {
                 }
             }
             Action::Archives(id) => {
-                if let Some(room) = self.rooms.get(&id)
+                if self.connected
+                    && let Some(room) = self.rooms.get(&id)
                     && room.permissions.view_channel()
                     && room.permissions.read_message_history()
                     && matches!(
@@ -220,8 +221,12 @@ impl AppState {
                         Kind::Text | Kind::News | Kind::Forum | Kind::Media
                     )
                 {
-                    self.archive_parent = Some(id);
-                    effects.push(Effect::Discord(Command::Archives(id)));
+                    self.request_sequence = self.request_sequence.wrapping_add(1);
+                    self.archive_request = Some((id, self.request_sequence));
+                    effects.push(Effect::Discord(Command::Archives {
+                        request: self.request_sequence,
+                        parent: id,
+                    }));
                 }
             }
             Action::Reaction(id, emoji) => {

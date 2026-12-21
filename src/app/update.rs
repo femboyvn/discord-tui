@@ -53,6 +53,7 @@ impl AppState {
                         self.load_current_history(&mut out);
                     }
                 } else {
+                    self.archive_request = None;
                     self.status = "Reconnecting… · drafts kept".into();
                     self.silence(true);
                     self.call.connected = false;
@@ -65,21 +66,7 @@ impl AppState {
                 shard,
                 total,
                 guilds,
-            } => {
-                if shard < total {
-                    let removed: Vec<_> = self
-                        .guilds
-                        .keys()
-                        .copied()
-                        .filter(|&id| {
-                            serenity::utils::shard_id(id, total) == shard && !guilds.contains(&id)
-                        })
-                        .collect();
-                    for id in removed {
-                        self.remove_guild(id);
-                    }
-                }
-            }
+            } => self.fresh_shard(shard, total, guilds),
             GuildLoaded(g, rooms) => self.load_guild(*g, rooms, true, changed, &mut out),
             Catalog(g, rooms) => {
                 if !self.unavailable.contains(&g.id) {
@@ -88,11 +75,18 @@ impl AppState {
             }
             GuildUnavailable(id) => self.pause_guild(id),
             GuildRemoved(id) => self.remove_guild(id),
-            RoomRemoved(id) => self.remove_room(id),
+            RoomRemoved(id) => {
+                // A deleted thread may only exist in the in-flight page.
+                self.archive_request = None;
+                self.remove_room(id);
+            }
             ThreadChanged(room) => {
                 self.upsert_thread(room);
             }
             ThreadMembership(gid, id, joined) => {
+                if !joined {
+                    self.invalidate_archives(gid);
+                }
                 if let Some(room) = self.rooms.get_mut(&id)
                     && room.guild == Some(gid)
                     && room.private_membership.is_some()
@@ -336,12 +330,22 @@ impl AppState {
                     }
                 }
             }
-            Archived(parent, rooms) => {
-                let mut items = vec![];
-                let requested = self.archive_parent == Some(parent);
-                if requested {
-                    self.archive_parent = None;
+            ArchiveFailed(request, parent) => {
+                if self.archive_request == Some((parent, request)) {
+                    self.archive_request = None;
+                    self.status = "Archive unavailable".into();
                 }
+            }
+            Archived {
+                request,
+                parent,
+                rooms,
+            } => {
+                if self.archive_request != Some((parent, request)) {
+                    return out;
+                }
+                self.archive_request = None;
+                let mut items = vec![];
                 for room in rooms {
                     let item = Item::new(room.label(), Action::Open(room.id));
                     if room.parent == Some(parent)
@@ -355,7 +359,7 @@ impl AppState {
                         items.push(item);
                     }
                 }
-                if requested && self.dialog.is_none() {
+                if self.dialog.is_none() {
                     self.list(
                         "Archived threads",
                         "Select a thread to read its history",

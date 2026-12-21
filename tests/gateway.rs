@@ -253,9 +253,93 @@ fn later_server_discovery_does_not_steal_an_active_composer() {
     assert_eq!(app.focus, Focus::Composer);
 }
 
+fn archive_response(app: &mut AppState, parent: ChannelId, room: &Room) -> AppEvent {
+    let commands = app.dispatch(Action::Archives(parent));
+    let [
+        Effect::Discord(Command::Archives {
+            request,
+            parent: requested,
+        }),
+    ] = commands.as_slice()
+    else {
+        panic!("expected an archive request");
+    };
+    assert_eq!(*requested, parent);
+    AppEvent::Archived {
+        request: *request,
+        parent,
+        rooms: vec![room.clone()],
+    }
+}
+
+fn private_archive() -> (AppState, api::Guild, Room) {
+    let mut app = AppState::new(Config::default());
+    app.observe(AppEvent::Connected(true));
+    let mut server = guild();
+    server.channels.get_mut(&ChannelId::new(20)).unwrap().kind = api::ChannelType::Text;
+    let (g, rooms) = convert::snapshot(&server, mock::BOT);
+    app.observe(AppEvent::GuildLoaded(Box::new(g), rooms));
+    let mut private = app.rooms[&ChannelId::new(21)].clone();
+    private.id = ChannelId::new(31);
+    private.archived = true;
+    private.private_membership = Some(true);
+    (app, server, private)
+}
+
+#[test]
+fn fresh_guild_snapshots_drop_private_archives_and_their_history() {
+    let (mut app, server, private) = private_archive();
+    let response = archive_response(&mut app, private.parent.unwrap(), &private);
+    app.observe(response);
+    app.dispatch(Action::Open(private.id));
+    assert!(app.chats.contains_key(&private.id));
+    let (g, rooms) = convert::snapshot(&server, mock::BOT);
+    app.observe(AppEvent::GuildLoaded(Box::new(g), rooms));
+    assert!(!app.rooms.contains_key(&private.id));
+    assert!(!app.chats.contains_key(&private.id));
+    assert_ne!(app.channel, Some(private.id));
+}
+
+#[test]
+fn a_fresh_identify_drops_private_archives_from_the_open_list() {
+    let (mut app, server, private) = private_archive();
+    let response = archive_response(&mut app, private.parent.unwrap(), &private);
+    app.observe(response);
+    assert!(matches!(app.dialog, Some(Dialog::List { .. })));
+    app.observe(AppEvent::GuildList {
+        shard: 0,
+        total: 1,
+        guilds: [server.id].into(),
+    });
+    assert!(app.dialog.is_none());
+    assert!(!app.rooms.contains_key(&private.id));
+}
+
+#[test]
+fn a_late_private_archive_cannot_undo_membership_loss_or_replace_a_retry() {
+    let (mut app, server, private) = private_archive();
+    let parent = private.parent.unwrap();
+    let first = archive_response(&mut app, parent, &private);
+    app.observe(first);
+    app.dispatch(Action::Escape);
+    let delayed = archive_response(&mut app, parent, &private);
+    app.observe(AppEvent::ThreadMembership(server.id, private.id, false));
+    assert!(!app.rooms.contains_key(&private.id));
+    let mut public = private.clone();
+    public.id = ChannelId::new(32);
+    public.private_membership = None;
+    let retry = archive_response(&mut app, parent, &public);
+    app.observe(delayed);
+    assert!(!app.rooms.contains_key(&private.id));
+    assert!(app.dialog.is_none());
+    app.observe(retry);
+    assert!(app.rooms.contains_key(&public.id));
+}
+
 #[test]
 fn synced_and_archived_threads_follow_the_parent_across_catalog_refreshes() {
     let mut app = AppState::new(Config::default());
+    app.observe(AppEvent::Connected(true));
     let mut server = guild();
     let gid = server.id;
     let parent = ChannelId::new(20);
@@ -272,7 +356,8 @@ fn synced_and_archived_threads_follow_the_parent_across_catalog_refreshes() {
     let mut old = post.clone();
     old.id = ChannelId::new(31);
     old.archived = true;
-    app.observe(AppEvent::Archived(parent, vec![old.clone()]));
+    let response = archive_response(&mut app, parent, &old);
+    app.observe(response);
     app.dispatch(Action::Open(old.id));
     let (g, rooms) = convert::catalog(&server, mock::BOT);
     app.observe(AppEvent::Catalog(Box::new(g), rooms));
@@ -290,11 +375,12 @@ fn synced_and_archived_threads_follow_the_parent_across_catalog_refreshes() {
     app.observe(AppEvent::Catalog(Box::new(g), rooms));
     assert!(!app.rooms[&post.id].writable());
     assert!(!app.rooms[&old.id].writable());
+    let delayed = archive_response(&mut app, parent, &old);
     server.channels.remove(&parent);
     let (g, rooms) = convert::catalog(&server, mock::BOT);
     app.observe(AppEvent::Catalog(Box::new(g), rooms));
     assert!(!app.rooms.contains_key(&post.id) && !app.rooms.contains_key(&old.id));
-    app.observe(AppEvent::Archived(parent, vec![old.clone()]));
+    app.observe(delayed);
     assert!(
         !app.rooms.contains_key(&old.id),
         "late archive result after access loss"

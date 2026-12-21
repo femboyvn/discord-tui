@@ -49,6 +49,7 @@ impl AppState {
         out: &mut Vec<Effect>,
     ) {
         let gid = guild.id;
+        self.invalidate_archives(gid);
         let recovered = self.unavailable.remove(&gid);
         let new = !self.guilds.contains_key(&gid);
         let selected = (self.guild == Some(gid))
@@ -96,7 +97,9 @@ impl AppState {
         for old in self.rooms.values().filter(|r| r.guild == Some(gid)) {
             if !fresh.contains_key(&old.id)
                 && old.kind == Kind::Thread
-                && (!replace_members || old.archived)
+                // A fresh GuildCreate describes active threads only. It
+                // cannot confirm a cached private archive membership.
+                && (!replace_members || old.archived && old.private_membership.is_none())
                 && let Some(parent) = old.parent.and_then(|p| fresh.get(&p))
             {
                 let mut thread = old.clone();
@@ -148,7 +151,71 @@ impl AppState {
         false
     }
 
+    pub(super) fn invalidate_archives(&mut self, guild: GuildId) {
+        if self.archive_request.is_some_and(|(parent, _)| {
+            self.rooms
+                .get(&parent)
+                .is_none_or(|r| r.guild == Some(guild))
+        }) {
+            self.archive_request = None;
+        }
+    }
+
+    pub(super) fn fresh_shard(&mut self, shard: u32, total: u32, guilds: HashSet<GuildId>) {
+        if shard >= total {
+            return;
+        }
+        let belongs = |id| serenity::utils::shard_id(id, total) == shard;
+        let removed: Vec<_> = self
+            .guilds
+            .keys()
+            .copied()
+            .filter(|id| belongs(*id) && !guilds.contains(id))
+            .collect();
+        for id in removed {
+            self.remove_guild(id);
+        }
+        // Hide private archives immediately, even when the replacement
+        // GuildCreate is delayed or the guild stays unavailable.
+        if let Some((parent, _)) = self.archive_request
+            && self
+                .rooms
+                .get(&parent)
+                .and_then(|r| r.guild)
+                .is_some_and(belongs)
+        {
+            self.archive_request = None;
+        }
+        let stale: Vec<_> = self
+            .rooms
+            .values()
+            .filter(|r| {
+                r.archived && r.private_membership.is_some() && r.guild.is_some_and(belongs)
+            })
+            .map(|r| r.id)
+            .collect();
+        for id in stale {
+            self.remove_room(id);
+        }
+    }
+
     pub(super) fn remove_room(&mut self, id: ChannelId) {
+        if self.archive_request.is_some_and(|(parent, _)| parent == id) {
+            self.archive_request = None;
+        }
+        if let Some(Dialog::List { items, .. }) = &self.dialog
+            && items
+                .iter()
+                .any(|i| matches!(i.action, Action::Open(room) if room == id))
+        {
+            self.dialog = None;
+        }
+        if self.selected_post == Some(id) {
+            self.selected_post = None;
+        }
+        if self.nav_cursor == Some(NavRow::Room(id)) {
+            self.nav_cursor = None;
+        }
         self.rooms.remove(&id);
         self.chats.remove(&id);
         self.collapsed.remove(&id);
@@ -161,6 +228,7 @@ impl AppState {
     }
 
     pub(super) fn pause_guild(&mut self, id: GuildId) {
+        self.invalidate_archives(id);
         let Some(g) = self.guilds.get_mut(&id) else {
             return;
         };

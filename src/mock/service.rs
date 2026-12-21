@@ -73,7 +73,7 @@ pub fn respond(app: &AppState, cmd: Command) -> Vec<AppEvent> {
             let next = app.rooms.keys().map(|c| c.get()).max().unwrap_or(900) + 1;
             OpenDm(Room::dm(ChannelId::new(next), &user))
         }
-        Command::Archives(parent) => {
+        Command::Archives { request, parent } => {
             let Some(room) = app.rooms.get(&parent) else {
                 return vec![];
             };
@@ -83,7 +83,11 @@ pub fn respond(app: &AppState, cmd: Command) -> Vec<AppEvent> {
             archived.parent = Some(parent);
             archived.kind = Kind::Thread;
             archived.archived = true;
-            Archived(parent, vec![archived])
+            Archived {
+                request,
+                parent,
+                rooms: vec![archived],
+            }
         }
         _ => Notice("Action unavailable"),
     }]

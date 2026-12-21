@@ -165,9 +165,13 @@ impl Rest {
                 moderation::submit(self, request).await?;
                 AppEvent::Moderated(request)
             }
-            Archives(parent) => {
+            Archives { request, parent } => {
                 let room = self.room(parent).await?;
-                AppEvent::Archived(parent, messages::archives(http, &room, self.bot).await?)
+                AppEvent::Archived {
+                    request,
+                    parent,
+                    rooms: messages::archives(http, &room, self.bot).await?,
+                }
             }
         };
         Ok(Some(event))
@@ -185,7 +189,7 @@ impl Command {
             } => AppEvent::HistoryFailed(*request, *channel),
             Self::OpenDm(_) | Self::ResolveDm(_) => AppEvent::Notice("Could not open this DM"),
             Self::Moderate(_) => AppEvent::Notice("Action failed · check permission and target"),
-            Self::Archives(_) => AppEvent::Notice("Archive unavailable"),
+            Self::Archives { request, parent } => AppEvent::ArchiveFailed(*request, *parent),
             Self::React { .. } => AppEvent::Notice("Could not change reaction"),
             Self::Typing(_) => AppEvent::Notice("Typing unavailable"),
         }
