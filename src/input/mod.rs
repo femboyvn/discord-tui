@@ -22,14 +22,17 @@ pub fn handle(state: &mut AppState, view: &View, event: Event) -> Vec<Effect> {
     {
         state.capabilities.mouse = state.config.ui.mouse;
     }
-    #[cfg(windows)]
+    // Some terminals answer the enhancement probe but ignore the request
+    // for release events. Calibrate on the actual talk key on every OS.
     if matches!(
         event,
         Event::Key(KeyEvent {
+            code: KeyCode::F(8),
             kind: KeyEventKind::Release,
             ..
         })
-    ) {
+    ) && state.focused
+    {
         state.capabilities.keyboard = true;
     }
     let action = match event {

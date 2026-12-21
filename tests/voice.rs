@@ -47,6 +47,31 @@ fn release(app: &mut AppState) {
 }
 
 #[test]
+fn only_an_observed_f8_release_enables_keyboard_talk() {
+    let mut app = call();
+    app.capabilities.keyboard = false;
+    input::handle(
+        &mut app,
+        &View::default(),
+        Event::Key(KeyEvent::new_with_kind(
+            F(5),
+            KeyModifiers::NONE,
+            KeyEventKind::Release,
+        )),
+    );
+    assert!(!app.can_hold(Hold::Key));
+    key(&mut app, F(8));
+    assert!(app.call.gate.ticket().is_none());
+    release(&mut app);
+    assert!(app.can_hold(Hold::Key));
+    assert!(app.call.gate.ticket().is_none());
+    key(&mut app, F(8));
+    assert!(app.call.gate.ticket().is_some());
+    release(&mut app);
+    assert!(app.call.gate.ticket().is_none());
+}
+
+#[test]
 fn ptt_stops_in_dialog_and_cannot_restart_from_auto_repeat() {
     let mut app = call();
     key(&mut app, F(8));

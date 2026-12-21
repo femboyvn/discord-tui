@@ -113,10 +113,6 @@ impl Session {
         })
     }
 
-    pub fn keyboard_release(&self) -> bool {
-        ENHANCED.load(Ordering::Acquire)
-    }
-
     pub async fn token(&mut self) -> Result<Option<String>> {
         match env::var("DISCORD_BOT_TOKEN") {
             Ok(token) if !token.trim().is_empty() => return validate(token).map(Some),

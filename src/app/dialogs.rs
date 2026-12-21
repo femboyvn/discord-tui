@@ -248,7 +248,7 @@ impl AppState {
                 "F2   Settings     F9   Voice & Audio",
                 "Enter   Join voice     Right-click   Voice chat",
                 "F5   Mute     F6   Deafen     F7   Disconnect",
-                "F8 / Talk   Hold to transmit",
+                "Tap F8 once to enable key release, then hold to talk",
                 "Ctrl+C   Quit safely",
             ]
             .into_iter()

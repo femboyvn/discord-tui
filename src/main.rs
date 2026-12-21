@@ -113,7 +113,6 @@ async fn run(cli: Cli, config: Config) -> Result<()> {
     app.config = config;
     let theme = Theme::detect();
     app.voice_disabled = voice_disabled;
-    app.capabilities.keyboard = terminal.keyboard_release();
     let mut demo_tick = 0u64;
     let mut out = VecDeque::new();
     out.extend(app.start_at(

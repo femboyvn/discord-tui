@@ -105,6 +105,8 @@ impl AppState {
         if !self.can_hold(source) {
             self.status = if !self.capabilities.focus {
                 "Switch focus away and back"
+            } else if source == Hold::Key && !self.capabilities.keyboard {
+                "Hold unavailable · tap F8 once"
             } else {
                 "Hold unavailable · check release support and input mode"
             }

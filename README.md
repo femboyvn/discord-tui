@@ -100,8 +100,9 @@ A ban preserves message history.
    current call running. Joining another call ends the first.
 2. Calls start **muted in push-to-talk mode**. Switch focus away from the
    terminal and back once to prove that it reports focus changes. A left
-   click and release enables the mouse hold control. Keyboard talk requires
-   key-release reporting. Unavailable hold controls stay disabled.
+   click and release enables the mouse hold control. **Tap F8 once** to
+   demonstrate key release. The first press never starts transmission.
+   Keyboard talk stays disabled if the terminal sends no F8 release.
 3. Press F5 to unmute, then hold F8 or the on-screen Talk button. Release
    to stop. F6 deafens and mutes. F7 disconnects. A Stage starts in
    listen-only mode until Discord grants the bot speaker access.

@@ -113,7 +113,10 @@ class TerminalTest(unittest.TestCase):
     def test_enhanced_release_and_focus_loss(self):
         self.join_voice(enhanced=True)
         self.assertIn(b"\x1b[>3u", self.output)
-        os.write(self.master, b"\x1b[O\x1b[I\x1b[15~\x1b[19;1:1~")
+        os.write(self.master, b"\x1b[O\x1b[I\x1b[15~\x1b[19;1:1~\x1b[19;1:3~")
+        self.wait(b"Hold unavailable")
+        self.assertNotIn(b"Speaking", self.output)
+        os.write(self.master, b"\x1b[19;1:1~")
         self.wait(b"Speaking")
         self.output = b""
         os.write(self.master, b"\x1b[19;1:3~")
@@ -124,6 +127,18 @@ class TerminalTest(unittest.TestCase):
         self.output = b""
         os.write(self.master, b"\x1b[O")
         self.wait(b"Muted")
+        os.write(self.master, b"\x03")
+        self.finish()
+        self.assertIn(b"\x1b[<1u", self.output)
+
+    def test_terminal_acknowledging_flags_but_ignoring_release_mode_cannot_talk(self):
+        self.join_voice(enhanced=True)
+        self.assertIn(b"\x1b[>3u", self.output)
+        # This terminal reports support but sends only an ordinary F8 press.
+        os.write(self.master, b"\x1b[O\x1b[I\x1b[15~\x1b[19~?")
+        self.wait(b"Shortcuts")
+        self.assertNotIn(b"Speaking", self.output)
+        self.assertIn(b"Hold unavailable", self.output)
         os.write(self.master, b"\x03")
         self.finish()
         self.assertIn(b"\x1b[<1u", self.output)
