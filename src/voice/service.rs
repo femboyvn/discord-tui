@@ -50,6 +50,7 @@ pub struct VoiceBridge {
     pub(super) context: Arc<OnceLock<Context>>,
     pub(super) target: watch::Receiver<Option<Target>>,
     pub(super) online: watch::Sender<bool>,
+    pub(super) leaving: watch::Sender<Option<GuildId>>,
 }
 
 impl VoiceBridge {
@@ -73,6 +74,15 @@ impl VoiceBridge {
     }
 
     pub(crate) fn participant(&self, guild: GuildId, state: Option<Participant>) {
+        if state.is_none() {
+            self.leaving.send_if_modified(|pending| {
+                if *pending != Some(guild) {
+                    return false;
+                }
+                *pending = None;
+                true
+            });
+        }
         if let Some(active) = self.target.borrow().as_ref()
             && active.guild == guild
             && state.is_none_or(|v| {
@@ -118,6 +128,7 @@ impl VoiceService {
             context: Default::default(),
             target: rx,
             online: watch::channel(false).0,
+            leaving: watch::channel(None).0,
         };
         let handle = tokio::spawn(connection::run(bridge.clone(), events.clone()));
         Self {

@@ -20,11 +20,13 @@ use tokio::{
 
 const OFFLINE: &str = "Voice unavailable · check the Discord connection";
 const FAILED: &str = "Voice connection lost · join again to retry";
+const LEAVE_FAILED: &str = "Muted · leave unconfirmed · check the connection and retry";
 const NO_DEVICE: &str = "No audio output · check F9 settings and device access";
 type Result<T> = std::result::Result<T, &'static str>;
 
 pub async fn run(bridge: VoiceBridge, events: mpsc::Sender<AppEvent>) {
     let mut requests = bridge.target.clone();
+    let mut retry_leave = None;
     loop {
         let request = requests.borrow_and_update().clone();
         let Some(target) = request else {
@@ -34,6 +36,22 @@ pub async fn run(bridge: VoiceBridge, events: mpsc::Sender<AppEvent>) {
             continue;
         };
         let session = target.session;
+        if let Some(guild) = retry_leave {
+            if let Err(reason) = retry_teardown(&bridge, guild).await {
+                target.gate.fault();
+                let _ = events
+                    .send(AppEvent::Voice(VoiceEvent::Left { session, reason }))
+                    .await;
+                if requests.changed().await.is_err() {
+                    break;
+                }
+                continue;
+            }
+            retry_leave = None;
+            if requests.has_changed().unwrap_or(true) {
+                continue;
+            }
+        }
         // Replacing the requested channel cancels even a pending join.
         // Teardown runs before starting the next call, including across guilds.
         let result = tokio::select! {
@@ -42,28 +60,88 @@ pub async fn run(bridge: VoiceBridge, events: mpsc::Sender<AppEvent>) {
             _ = events.closed() => None,
         };
         target.gate.fault();
-        if let Some(call) = bridge.manager.get(target.guild) {
-            {
-                let mut call = call.lock().await;
-                Driver::mute(&mut call, true);
-                call.stop();
-                call.remove_all_global_events();
-            }
-            let _ = bridge.manager.remove(target.guild).await;
-        }
+        let cleanup = teardown(&bridge, target.guild).await;
         if events.is_closed() || requests.has_changed().is_err() {
             break;
         }
-        if let Some(result) = result {
+        if let Err(reason) = cleanup {
+            retry_leave = Some(target.guild);
+            // Cancel the latest replacement too. Only a new, explicit
+            // request may retry the failed departure.
+            let event = match requests.borrow_and_update().as_ref() {
+                Some(next) => {
+                    next.gate.fault();
+                    AppEvent::Voice(VoiceEvent::Left {
+                        session: next.session,
+                        reason,
+                    })
+                }
+                None => AppEvent::Notice(reason),
+            };
+            let _ = events.send(event).await;
+        } else if let Some(result) = result {
             let reason = result.err().unwrap_or("Voice disconnected");
             let _ = events
                 .send(AppEvent::Voice(VoiceEvent::Left { session, reason }))
                 .await;
-            if requests.changed().await.is_err() {
-                break;
-            }
+        } else {
+            continue;
+        }
+        if requests.changed().await.is_err() {
+            break;
         }
     }
+}
+
+async fn teardown(bridge: &VoiceBridge, guild: GuildId) -> Result<()> {
+    if let Some(call) = bridge.manager.get(guild) {
+        let mut leaving = bridge.leaving.subscribe();
+        {
+            let mut call = call.lock().await;
+            Driver::mute(&mut call, true);
+            call.stop();
+            call.remove_all_global_events();
+            if call.current_channel().is_some() {
+                bridge.leaving.send_replace(Some(guild));
+            }
+        }
+        // Songbird removes the local Call after queuing a leave. Discord's
+        // later null voice state would clear a replacement Call for the
+        // same guild, even if it was already joining a different room.
+        bridge
+            .manager
+            .remove(guild)
+            .await
+            .map_err(|_| LEAVE_FAILED)?;
+        timeout(Duration::from_secs(8), leaving.wait_for(Option::is_none))
+            .await
+            .map_err(|_| LEAVE_FAILED)?
+            .map_err(|_| LEAVE_FAILED)?;
+    }
+    Ok(())
+}
+
+async fn retry_teardown(bridge: &VoiceBridge, guild: GuildId) -> Result<()> {
+    if bridge.manager.get(guild).is_some() {
+        // A send failure leaves the old Call in Songbird.
+        return teardown(bridge, guild).await;
+    }
+    if bridge.leaving.borrow().is_none() {
+        return Ok(());
+    }
+    // After a lost acknowledgement, a fresh explicit join may use the
+    // recovered Gateway's cache to confirm that the bot has already left.
+    let ctx = bridge.context.get().ok_or(OFFLINE)?;
+    if !*bridge.online.borrow()
+        || ctx
+            .cache
+            .guild(guild)
+            .is_some_and(|g| g.voice_states.contains_key(&ctx.bot))
+    {
+        return Err(LEAVE_FAILED);
+    }
+    bridge.leaving.send_replace(None);
+    Ok(())
 }
 
 impl Context {
@@ -396,5 +474,62 @@ impl Connection<'_> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::voice::VoiceService;
+    use serenity::{futures::channel::mpsc::unbounded, gateway::VoiceGatewayManager};
+
+    #[tokio::test]
+    async fn switch_waits_for_the_old_guilds_leave_before_starting_another_call() {
+        let (events, _rx) = mpsc::channel(10);
+        let service = VoiceService::spawn(events);
+        let bridge = service.bridge();
+        let (sender, mut shard) = unbounded();
+        let guild = GuildId::new(12);
+        let channel = ChannelId::new(34);
+        bridge.manager.initialise(1, UserId::new(1)).await;
+        bridge.manager.register_shard(0, sender).await;
+        let call = bridge.manager.get_or_insert(guild);
+        // Complete only Songbird's Gateway handshake, with no network or driver.
+        {
+            let mut call = call.lock().await;
+            let pending = call.join_gateway(channel).await.unwrap();
+            call.update_state("test".into(), Some(channel));
+            call.update_server("test.invalid".into(), "synthetic".into());
+            pending.await.unwrap();
+        }
+        assert!(shard.try_recv().is_ok());
+        let leave = teardown(&bridge, guild);
+        tokio::pin!(leave);
+        assert!(
+            futures_util::poll!(&mut leave).is_pending(),
+            "leave queued but not acknowledged"
+        );
+        assert!(shard.try_recv().is_ok());
+        assert!(bridge.manager.get(guild).is_none());
+        bridge.participant(GuildId::new(13), None);
+        assert!(futures_util::poll!(&mut leave).is_pending());
+        bridge.participant(guild, None);
+        assert_eq!(leave.await, Ok(()));
+        service.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_leave_is_not_reported_as_a_successful_switch() {
+        let (events, _rx) = mpsc::channel(10);
+        let service = VoiceService::spawn(events);
+        let bridge = service.bridge();
+        let (sender, shard) = unbounded();
+        let guild = GuildId::new(12);
+        bridge.manager.initialise(1, UserId::new(1)).await;
+        bridge.manager.register_shard(0, sender).await;
+        bridge.manager.get_or_insert(guild);
+        drop(shard);
+        assert!(teardown(&bridge, guild).await.is_err());
+        service.shutdown().await;
     }
 }
