@@ -196,3 +196,22 @@ fn deletion_confirmation_cannot_be_retargeted_by_an_incoming_message() {
         matches!(out.as_slice(),[Effect::Discord(Command::Moderate(req))] if req.kind==ModerationKind::Delete(last))
     );
 }
+
+#[test]
+fn submitting_a_live_edit_rechecks_the_bound_message() {
+    let mut app = mock::demo();
+    let id = MessageId::new(5);
+    app.rooms.get_mut(&mock::GENERAL).unwrap().permissions =
+        Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
+    app.dispatch(Action::EditOwn(id));
+    assert_eq!(app.chat().unwrap().draft.edit, Some(id));
+    app.chats
+        .get_mut(&mock::GENERAL)
+        .unwrap()
+        .messages
+        .get_mut(&id)
+        .unwrap()
+        .author
+        .id = UserId::new(3);
+    assert!(app.dispatch(Action::Send).is_empty());
+}

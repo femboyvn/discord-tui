@@ -36,6 +36,24 @@ fn decode_channel(payload: serde_json::Value) -> Response<Channel> {
 }
 
 impl Rest {
+    // The application binds the channel, ID and author to a received
+    // message before submission. When permitted, confirm that binding
+    // over REST as well. A live message can be writable without history.
+    pub(super) async fn check_author(
+        &self,
+        room: &Room,
+        id: MessageId,
+        author: UserId,
+    ) -> Response<()> {
+        if room.history() {
+            let msg = self.http.get_message(room.id, id).await?;
+            if msg.id != id || msg.channel_id != room.id || msg.author.id != author {
+                return Err(Rejected);
+            }
+        }
+        Ok(())
+    }
+
     pub async fn room(&self, id: ChannelId) -> Response<Room> {
         let route = Route::Channel { channel_id: id };
         let value = self
@@ -97,10 +115,7 @@ impl Rest {
                     return Err(Rejected);
                 }
                 let msg = if let Some(id) = draft.edit {
-                    let old = http.get_message(channel, id).await?;
-                    if old.author.id != self.bot || old.channel_id != channel {
-                        return Err(Rejected);
-                    }
+                    self.check_author(&room, id, self.bot).await?;
                     channel
                         .edit_message(http, id, messages::edit(&draft, allow_mass_mentions))
                         .await?

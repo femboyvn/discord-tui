@@ -13,6 +13,7 @@ use tokio::{
 
 async fn exchange(
     cmd: Command,
+    guild: Option<api::Guild>,
     mut reply: impl FnMut(&str, &Value) -> Option<Value>,
 ) -> Option<AppEvent> {
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
@@ -31,6 +32,11 @@ async fn exchange(
         http: Arc::new(http),
         cache: Arc::new(api::Cache::default()),
     };
+    if let Some(g) = guild {
+        let mut event: api::GuildCreateEvent =
+            serde_json::from_value(to_value(g).unwrap()).unwrap();
+        rest.cache.update(&mut event);
+    }
     let mut task = tokio::spawn(async move { rest.execute(cmd).await.ok().flatten() });
     timeout(Duration::from_secs(8),async {
         loop {
@@ -120,7 +126,7 @@ async fn confirmed_ban_rechecks_permissions_and_preserves_message_history() {
         let g = server(permitted);
         let mut reads = 0;
         let mut writes = 0;
-        let result = exchange(command, |request, _| {
+        let result = exchange(command, None, |request, _| {
             if request.starts_with("GET ") {
                 reads += 1;
             }
@@ -168,7 +174,7 @@ async fn verified_dm_reply_routes_to_the_selected_message_without_mass_mentions(
         },
         allow_mass_mentions: false,
     };
-    let result = exchange(command, |request, body| match request {
+    let result = exchange(command, None, |request, body| match request {
         "GET /channels/900" => Some(json!({"id":"900","type":1,"recipients":[author]})),
         "POST /channels/900/messages" => {
             assert_eq!(body["message_reference"]["message_id"], "500");
@@ -181,4 +187,114 @@ async fn verified_dm_reply_routes_to_the_selected_message_without_mass_mentions(
     })
     .await;
     assert!(matches!(result,Some(AppEvent::Sent(42,m)) if m.id==reply.id && m.channel==channel));
+}
+
+fn live_room(permissions: Permissions) -> (api::Guild, api::GuildChannel) {
+    let mut guild = server(false);
+    guild.roles.get_mut(&RoleId::new(13)).unwrap().permissions = permissions;
+    let mut room = api::GuildChannel::default();
+    room.guild_id = guild.id;
+    room.kind = api::ChannelType::Text;
+    room.id = mock::GENERAL;
+    guild.channels.insert(room.id, room.clone());
+    (guild, room)
+}
+
+#[tokio::test]
+#[ignore = "requires a loopback socket"]
+async fn live_own_edit_is_sent_without_requesting_unavailable_history() {
+    let access = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
+    let (guild, room) = live_room(access);
+    let mut app = mock::demo();
+    app.rooms.get_mut(&room.id).unwrap().permissions = access;
+    app.dispatch(Action::EditOwn(MessageId::new(5)));
+    app.dispatch(Action::Input(Edit::Insert(" revised".into())));
+    let Some(Effect::Discord(cmd)) = app.dispatch(Action::Send).pop() else {
+        panic!("expected edit");
+    };
+    let result = exchange(cmd, Some(guild), |route, body| match route {
+        "GET /channels/101" => Some(to_value(&room).unwrap()),
+        "PATCH /channels/101/messages/5" => {
+            let mut edited = api::Message::default();
+            edited.id = MessageId::new(5);
+            edited.author.id = mock::BOT;
+            edited.channel_id = room.id;
+            edited.content = body["content"].as_str().unwrap().to_owned();
+            assert!(edited.content.ends_with(" revised"));
+            Some(to_value(edited).unwrap())
+        }
+        _ => panic!("unexpected synthetic request {route}"),
+    })
+    .await;
+    assert!(matches!(result, Some(AppEvent::Sent(_, m)) if m.id==MessageId::new(5)));
+}
+
+#[tokio::test]
+#[ignore = "requires a loopback socket"]
+async fn live_delete_checks_current_permissions_without_requesting_unavailable_history() {
+    for (own, manage) in [(true, false), (false, true), (false, false)] {
+        let mut access = Permissions::VIEW_CHANNEL;
+        access.set(Permissions::MANAGE_MESSAGES, manage);
+        let (guild, room) = live_room(access);
+        let mut app = mock::demo();
+        app.rooms.get_mut(&room.id).unwrap().permissions = access | Permissions::MANAGE_MESSAGES;
+        let id = MessageId::new(if own { 5 } else { 6 });
+        let target = Target {
+            guild: Some(guild.id),
+            user: app.chats[&room.id].messages[&id].author.id,
+            channel: Some(room.id),
+        };
+        app.dispatch(Action::Ask(Moderation {
+            target,
+            kind: ModerationKind::Delete(id),
+        }));
+        let Some(Effect::Discord(cmd)) = app.dispatch(Action::Confirm(true)).pop() else {
+            panic!("expected confirmed deletion");
+        };
+        let mut writes = 0;
+        let result = exchange(cmd, Some(guild), |route, _| match route {
+            "GET /channels/101" => Some(to_value(&room).unwrap()),
+            _ if route == format!("DELETE /channels/101/messages/{id}") => {
+                writes += 1;
+                None
+            }
+            _ => panic!("unexpected synthetic request {route}"),
+        })
+        .await;
+        assert_eq!(writes, usize::from(own || manage));
+        assert_eq!(
+            matches!(result, Some(AppEvent::Moderated(_))),
+            own || manage
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires a loopback socket"]
+async fn history_recheck_rejects_a_different_message_before_deleting() {
+    let (guild, room) = live_room(Permissions::VIEW_CHANNEL | Permissions::READ_MESSAGE_HISTORY);
+    let target = Target {
+        guild: Some(guild.id),
+        channel: Some(room.id),
+        user: mock::BOT,
+    };
+    let cmd = Command::Moderate(Moderation {
+        target,
+        kind: ModerationKind::Delete(MessageId::new(5)),
+    });
+    let mut checked = false;
+    let result = exchange(cmd, Some(guild), |route, _| match route {
+        "GET /channels/101" => Some(to_value(&room).unwrap()),
+        "GET /channels/101/messages/5" => {
+            checked = true;
+            let mut different = api::Message::default();
+            different.id = MessageId::new(8);
+            different.author.id = mock::BOT;
+            different.channel_id = room.id;
+            Some(to_value(different).unwrap())
+        }
+        _ => panic!("unexpected synthetic request {route}"),
+    })
+    .await;
+    assert!(checked && result.is_none());
 }

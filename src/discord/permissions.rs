@@ -132,7 +132,9 @@ impl AppState {
             };
             let msg = self.chats.get(&room.id).and_then(|c| c.messages.get(&id));
             return room.guild == target.guild
-                && msg.is_some_and(|m| m.author.id == target.user && m.channel == room.id)
+                && msg.is_some_and(|m| {
+                    m.id == id && m.author.id == target.user && m.channel == room.id
+                })
                 && can_delete(me.id, target.user, room);
         }
         let dest = if let Kind::Move(id) = request.kind {

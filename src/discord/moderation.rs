@@ -11,14 +11,10 @@ pub(super) async fn submit(rest: &Rest, request: Moderation) -> Response<()> {
     if let Kind::Delete(id) = request.kind {
         let channel = t.channel.ok_or(Rejected)?;
         let room = rest.room(channel).await?;
-        let msg = http.get_message(channel, id).await?;
-        if msg.channel_id != room.id
-            || room.guild != t.guild
-            || msg.author.id != t.user
-            || !permissions::can_delete(rest.bot, t.user, &room)
-        {
+        if room.guild != t.guild || !permissions::can_delete(rest.bot, t.user, &room) {
             return Err(Rejected);
         }
+        rest.check_author(&room, id, t.user).await?;
         channel.delete_message(http, id).await?;
         return Ok(());
     }

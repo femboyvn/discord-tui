@@ -111,7 +111,7 @@ impl AppState {
             }
             Action::EditOwn(id) => {
                 let msg = chat.messages.get(&id)?;
-                if msg.author.id != self.me.as_ref()?.id {
+                if msg.id != id || msg.channel != channel || msg.author.id != self.me.as_ref()?.id {
                     self.status = "Select one of your own messages to edit".into();
                     return None;
                 }
@@ -133,6 +133,16 @@ impl AppState {
                     return None;
                 }
                 if chat.sending.is_some() || chat.draft.text.trim().is_empty() {
+                    return None;
+                }
+                if let Some(id) = chat.draft.edit
+                    && !chat.messages.get(&id).is_some_and(|msg| {
+                        msg.id == id
+                            && msg.channel == channel
+                            && self.me.as_ref().is_some_and(|me| me.id == msg.author.id)
+                    })
+                {
+                    self.status = "Cannot verify the original message · edit kept".into();
                     return None;
                 }
                 let draft = chat.draft.clone();
