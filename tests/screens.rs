@@ -64,6 +64,9 @@ fn home_moderation_and_call_controls() {
     app.capabilities.mouse = true;
     mock::activity(&mut app, 11);
     snapshot("voice", &app, 120, 34);
+    app.dispatch(Action::Open(ChannelId::new(208)));
+    snapshot("voice", &app, 60, 14);
+    app.dispatch(Action::Open(mock::GENERAL));
     app.dispatch(Action::Voice(VoiceAction::Settings));
     snapshot("audio", &app, 60, 14);
 }

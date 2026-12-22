@@ -73,7 +73,7 @@ impl Canvas<'_, '_> {
         self.text(region(r, r.width - 3, 1, 2, 1), "⌄", t.muted);
         self.hit(region(r, 0, 0, r.width, 3), Hit::Control(Control::Switch));
         let account_h = 3;
-        let voice_h = if app.call.channel.is_some() { 5 } else { 0 };
+        let voice_h = if app.call.channel.is_some() { 6 } else { 0 };
         let list = region(r, 0, 3, r.width, r.height - 3 - account_h - voice_h);
         let rows = app.nav_rows();
         let cursor = app.nav_index(&rows);
@@ -266,11 +266,14 @@ impl Canvas<'_, '_> {
             if app.call.connected { t.good } else { t.idle },
         );
         self.text(region(r, x, 0, r.width, 1), &latency, t.muted);
+        if let Some(server) = app.call.guild.and_then(|id| app.guilds.get(&id)) {
+            self.bold(inset(row(r, 1), 1), &server.name, t.text);
+        }
         if let Some(room) = app.call.channel.and_then(|id| app.rooms.get(&id)) {
-            self.text(region(r, 1, 1, r.width - 7, 1), &room.name, t.text);
+            self.text(region(r, 1, 2, r.width - 7, 1), &room.label(), t.text);
         }
         self.button(
-            region(r, r.width - 5, 1, 4, 1),
+            region(r, r.width - 5, 2, 4, 1),
             "× F7",
             t.danger,
             t.rail,
@@ -296,7 +299,7 @@ impl Canvas<'_, '_> {
             ("Hold unavailable", t.input)
         };
         self.button(
-            inset(row(r, 2), 1),
+            inset(row(r, 3), 1),
             label,
             if color == t.input {
                 t.muted
@@ -306,12 +309,12 @@ impl Canvas<'_, '_> {
             color,
             Control::Talk,
         );
-        let bar = region(r, 1, 3, r.width - 2, 1);
+        let bar = region(r, 1, 4, r.width - 2, 1);
         self.text(bar, "IN", t.muted);
         let n = usize::from(app.call.level) * usize::from(bar.width - 3) / 100;
         self.text(region(bar, 3, 0, bar.width - 3, 1), &"|".repeat(n), t.good);
         self.button(
-            inset(row(r, 4), 1),
+            inset(row(r, 5), 1),
             "F9  Voice & Audio",
             t.link,
             t.rail,

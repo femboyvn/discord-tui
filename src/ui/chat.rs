@@ -28,6 +28,7 @@ impl Canvas<'_, '_> {
         let line = row(header, 1);
         let mut start = 2;
         if compact {
+            self.compact_call(row(header, 0), app);
             self.button(
                 region(line, 1, 0, 4, 1),
                 "☰",
@@ -57,6 +58,18 @@ impl Canvas<'_, '_> {
             Control::Search,
         );
         if let Some(room) = app.room() {
+            // A compact view has no server sidebar. Identify both sides
+            // when browsing a different server from the active call.
+            if compact
+                && app.call.guild.is_some()
+                && app.call.guild != room.guild
+                && let Some(server) = app.server()
+            {
+                let width = (end - start - 4) / 2;
+                start += self.bold(region(line, start, 0, width, 1), &server.name, t.text);
+                self.text(region(line, start, 0, 3, 1), " / ", t.muted);
+                start += 3;
+            }
             let used = self.bold(
                 region(line, start, 0, end - start - 1, 1),
                 &room.label(),
@@ -289,6 +302,35 @@ impl Canvas<'_, '_> {
         }
     }
 
+    fn compact_call(&mut self, r: Rect, app: &AppState) {
+        let Some(server) = app.call.guild.and_then(|id| app.guilds.get(&id)) else {
+            return;
+        };
+        let Some(room) = app.call.channel.and_then(|id| app.rooms.get(&id)) else {
+            return;
+        };
+        let t = self.t;
+        self.fill(r, t.rail);
+        let (label, color) = if app.call.connected {
+            ("Voice", t.good)
+        } else {
+            ("Connecting", t.idle)
+        };
+        let x = 3 + self.bold(region(r, 1, 0, 10, 1), label, color);
+        let mut end = r.width - 1;
+        if let Some(ms) = app.call.latency {
+            let latency = format!("GW {ms}ms");
+            end -= latency.len() as u16;
+            self.text(region(r, end, 0, r.width, 1), &latency, t.muted);
+            end -= 1;
+        }
+        // Budget space for both names even when one is very long.
+        let used = self.bold(region(r, x, 0, (end - x - 3) / 2, 1), &server.name, t.text);
+        self.text(region(r, x + used, 0, 3, 1), " / ", t.muted);
+        let x = x + used + 3;
+        self.text(region(r, x, 0, end - x, 1), &room.name, t.text);
+    }
+
     fn compact_controls(&mut self, r: Rect, app: &AppState) {
         let t = self.t;
         self.fill(r, t.rail);
@@ -303,7 +345,6 @@ impl Canvas<'_, '_> {
             self.text(region(r, 16, 0, 12, 1), "Text only", t.muted);
             return;
         }
-        let active = app.call.channel.is_some();
         let key = app.can_hold(crate::app::Hold::Key);
         let mouse = app.can_hold(crate::app::Hold::Mouse);
         let mut x = 0;
@@ -350,13 +391,6 @@ impl Canvas<'_, '_> {
             let w = label.len() as u16 + 2;
             self.button(region(r, x, 0, w, 1), label, c, t.rail, button);
             x += w;
-        }
-        if active && let Some(room) = app.call.channel.and_then(|id| app.rooms.get(&id)) {
-            self.text(
-                region(r, x, 0, r.width.saturating_sub(x), 1),
-                &room.name,
-                t.good,
-            );
         }
     }
 

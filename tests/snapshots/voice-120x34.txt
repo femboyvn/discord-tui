@@ -22,9 +22,9 @@
                                        Let's meet in Lounge for a quick sound check first.         ○ Nina
                                                                                                    ○ Owen
                                    ↳  Luca   Let's meet in Lounge for a quick sound check first.   ○ Ren
-                                  (O)  Orbit  APP                                         10:25    ○ Sam
-       Voice connected  GW 42ms        The room is booked for 15:00 UTC. See you there!            ○ Theo
-       Lounge              × F7
+       Voice connected  GW 42ms   (O)  Orbit  APP                                         10:25    ○ Sam
+       Northstar Lab                   The room is booked for 15:00 UTC. See you there!            ○ Theo
+       ♪ Lounge            × F7
              Hold to Talk         (N)  Noor                                               10:26
        IN                              Thanks, @Orbit! I'll bring the slides.
           F9  Voice & Audio

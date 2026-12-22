@@ -1,0 +1,14 @@
+ Voice  Northstar Lab / Lounge                      GW 42ms
+  ☰  Design Club / ♪ Lounge               Search  Members
+────────────────────────────────────────────────────────────
+
+                 ──  December 19, 2026  ──
+
+  (A)  Avery Chen                                    10:21
+       Welcome to Lounge!
+                         Join voice
+
+    Message ♪Lounge…                                   →
+
+ F2  F5 Muted  F6 Deaf  F7 Leave  Hold  F9 Audio
+ DEMO   Tab Focus   i Type   Ctrl+K Find F1 Help Ctrl+C Quit

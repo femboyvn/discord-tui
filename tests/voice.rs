@@ -469,6 +469,36 @@ fn change_only_the_selected_participants_volume() {
 }
 
 #[test]
+fn active_call_identifies_the_server_when_browsing_another_lounge() {
+    let mut app = call();
+    app.dispatch(Action::Open(ChannelId::new(208)));
+    assert_eq!(app.room().unwrap().name, "Lounge");
+    assert_eq!(app.server().unwrap().name, "Design Club");
+    key(&mut app, F(8));
+    for (w, h) in [(60, 14), (89, 22), (90, 14), (119, 27), (120, 34)] {
+        let (view, screen) = draw(&app, w, h);
+        assert!(
+            screen.contains("Northstar Lab"),
+            "no call server at {w}x{h}"
+        );
+        assert!(screen.contains("Design Club"), "no chat server at {w}x{h}");
+        assert!(
+            screen.matches("Lounge").count() >= 2,
+            "no call room at {w}x{h}"
+        );
+        assert!(screen.contains("Speaking"));
+        for button in [Control::Talk, Control::Disconnect, Control::VoiceSettings] {
+            let expected = Hit::Control(button);
+            assert!(
+                view.regions
+                    .iter()
+                    .any(|(r, hit)| !r.is_empty() && *hit == expected)
+            );
+        }
+    }
+}
+
+#[test]
 fn indicators_explain_disabled_controls_and_report_gateway_latency_accurately() {
     let mut app = mock::demo();
     perform(&mut app, VoiceAction::Join(mock::VOICE));
