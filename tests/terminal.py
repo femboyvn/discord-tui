@@ -14,6 +14,9 @@ import time
 import unittest
 
 BINARY = sys.argv.pop(1) if len(sys.argv) > 1 else "target/debug/discord-tui"
+# Finish a paste at the end of Crossterm's 1024-byte Unix input buffer.
+# A following stop event must be read without another keystroke to wake it.
+FULL_PASTE = b"\x1b[200~" + b"x" * 1012 + b"\x1b[201~"
 
 
 class TerminalTest(unittest.TestCase):
@@ -22,8 +25,7 @@ class TerminalTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
 
-    def start(self, *args, invalid_token=False, enhanced=False):
-        self.enhanced = enhanced
+    def start(self, *args, invalid_token=False):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
         self.addCleanup(os.close, slave)
@@ -64,10 +66,7 @@ class TerminalTest(unittest.TestCase):
             if time.monotonic() > deadline:
                 self.fail(f"No {pattern} in terminal. Tail {self.output[-250:]!r}")
             if select.select([self.master], [], [], 0.1)[0]:
-                chunk = os.read(self.master, 65536)
-                if b"\x1b[?u" in chunk:
-                    os.write(self.master, (b"\x1b[?0u" if self.enhanced else b"") + b"\x1b[?1;2c")
-                self.output += chunk
+                self.output += os.read(self.master, 65536)
 
     def finish(self, success=True):
         self.wait(b"\x1b[?1049l")
@@ -86,6 +85,22 @@ class TerminalTest(unittest.TestCase):
         self.start("--demo", "--no-voice")
         self.wait(b"Ctrl+C")
         self.assertFalse(termios.tcgetattr(self.slave)[3] & termios.ICANON)
+        os.write(self.master, b"\x03")
+        self.finish()
+
+    def test_quit_after_a_full_input_buffer(self):
+        self.start("--demo")
+        self.wait(b"Ctrl+C")
+        os.write(self.master, FULL_PASTE + b"\x03")
+        self.finish()
+
+    def test_partial_keyboard_response_cannot_block_startup_or_exit(self):
+        self.start("--demo")
+        self.wait(b"\x1b[?1049h")
+        # A terminal or multiplexer can report keyboard flags without
+        # ever returning primary device attributes.
+        os.write(self.master, b"\x1b[?0u")
+        self.wait(b"general")
         os.write(self.master, b"\x03")
         self.finish()
 
@@ -148,14 +163,14 @@ class TerminalTest(unittest.TestCase):
         os.write(self.master, b"\x03")
         self.finish()
 
-    def join_voice(self, enhanced=False):
-        self.start("--demo", "--guild", "1", "--channel", "108", enhanced=enhanced)
+    def join_voice(self):
+        self.start("--demo", "--guild", "1", "--channel", "108")
         self.wait(b"Lounge")
         os.write(self.master, b"\x1b[Z\r")
         self.wait(b"Voice connected")
 
     def test_enhanced_release_and_focus_loss(self):
-        self.join_voice(enhanced=True)
+        self.join_voice()
         self.assertIn(b"\x1b[>3u", self.output)
         os.write(self.master, b"\x1b[O\x1b[I\x1b[15~\x1b[19;1:1~\x1b[19;1:3~")
         self.wait(b"Hold unavailable")
@@ -175,10 +190,22 @@ class TerminalTest(unittest.TestCase):
         self.finish()
         self.assertIn(b"\x1b[<1u", self.output)
 
-    def test_terminal_acknowledging_flags_but_ignoring_release_mode_cannot_talk(self):
-        self.join_voice(enhanced=True)
+    def test_talk_release_after_a_full_input_buffer(self):
+        self.join_voice()
+        press = b"\x1b[19;1:1~"
+        release = b"\x1b[19;1:3~"
+        os.write(self.master, b"\x1b[O\x1b[I\x1b[15~" + press + release + press)
+        self.wait(b"Speaking")
+        self.output = b""
+        os.write(self.master, FULL_PASTE + release)
+        self.wait(b"Talk")
+        os.write(self.master, b"\x03")
+        self.finish()
+
+    def test_terminal_sending_only_f8_presses_cannot_talk(self):
+        self.join_voice()
         self.assertIn(b"\x1b[>3u", self.output)
-        # This terminal reports support but sends only an ordinary F8 press.
+        # This terminal ignores the request and sends only an ordinary F8 press.
         os.write(self.master, b"\x1b[O\x1b[I\x1b[15~\x1b[19~?")
         self.wait(b"Shortcuts")
         self.assertNotIn(b"Speaking", self.output)

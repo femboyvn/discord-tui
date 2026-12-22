@@ -55,7 +55,7 @@ Keep the default suite runnable without a token, network or audio device.
 | Area | Cases to cover |
 | --- | --- |
 | Rendering | Snapshot the resize notice at 59 columns, chat overlays at 60 and 89, collapsible members at 90 and 119, and all four panels at 120 |
-| Input | Focus cycling, composer shortcuts, mouse hit detection, compact voice controls |
+| Input | Focus cycling, composer shortcuts, mouse hit detection, compact voice controls, F8 release and Ctrl+C immediately after a full input buffer |
 | Conversations | Overlapping pages, partial edits during loading, revoked private membership, draft changes, DM forget and restart |
 | Moderation | Missing permissions, higher roles, invalid targets, default No, cancellation and single submission |
 | Voice | Synthetic mixing and resampling, buffer limits, unreliable release events, every stop condition, delayed leave confirmation and same-name device recovery |

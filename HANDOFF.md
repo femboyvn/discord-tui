@@ -37,20 +37,28 @@ repeatable commands.
   room. The active server and room remain visible while browsing.
   Keyboard talk needs an observed F8 release. F9 Save retries a missing
   microphone while preserving playback and keeping transmission off.
+- The Unix terminal reader drains pending input after a resize or a full
+  buffer. Ctrl+C and F8 release no longer need another keystroke to take
+  effect. Startup requests enhanced events without waiting for the
+  terminal to answer a capability query.
 
 ## Verification
 
 - Linux with Rust 1.100.1 passed formatting, compiler checks and strict
   Clippy. Debug and release each passed all 136 Rust tests with voice and
   all 121 without it. Totals include five loopback REST tests in each
-  build and two synthetic ALSA tests in the voice build.
-- All four Linux builds passed 13 [terminal checks](tests/terminal.py).
-  In 30 additional runs, saving demo settings and opening a DM left the
-  configuration unchanged and created no index across restarts. The
-  text-only release has no ALSA or Opus dependency.
+  build and two synthetic ALSA tests in the voice build. The text-only
+  release has no ALSA or Opus dependency.
+- All four Linux builds passed 16 [terminal checks](tests/terminal.py).
+  An additional 250 runs covered partial startup replies, resizing,
+  quitting, F8 release and keyboards that send only key presses.
+  Another 49 cases checked seven ways to stop transmission after pastes
+  of varying lengths in a simulated call.
 - Two stress runs covered 3,600 inputs and 240 resizes with terminal
-  restoration and unchanged preferences. Four scenarios also passed
-  through `cargo run --locked -- --demo`.
+  restoration and unchanged preferences. In 30 demo restart checks,
+  opening a DM and saving settings left the configuration unchanged and
+  created no DM index. Six scenarios passed through
+  `cargo run --locked -- --demo`.
 - Valgrind reported zero errors and zero definitely lost bytes in 15
   voice tests. It classified 2,468 bytes as possibly lost at exit. The
   allocation traces led to ALSA configuration, the Rust thread runtime

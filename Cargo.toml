@@ -14,7 +14,9 @@ base64 = "0.22"
 chrono = "0.4"
 clap = { version = "4.5", features = ["derive"] }
 cpal = { version = "0.16", optional = true }
-crossterm = { version = "0.29", features = ["event-stream"] }
+# On Unix, level-triggered polling keeps reading even when a resize or a
+# full input buffer was delivered just before a push-to-talk release.
+crossterm = { version = "0.29", features = ["event-stream", "use-dev-tty"] }
 dirs = "6"
 futures-util = "0.3"
 nucleo-matcher = "0.3"

@@ -20,6 +20,15 @@ platforms checked.
 | Base64 | OSC 52 clipboard request for a user ID |
 | Thiserror, Anyhow, Tracing | Typed config errors, application errors and a credential-free authentication event |
 
+On Unix, Crossterm's `use-dev-tty` feature selects level-triggered
+polling through `filedescriptor`. The reader keeps checking for unread
+input after a resize or a full buffer. This lets F8 release and Ctrl+C
+take effect without waiting for another keystroke. The client requests
+enhanced keyboard events directly so a missing device reply cannot stall
+startup in raw mode. Windows uses native key events. Keyboard talk
+requires an observed F8 release on both platforms. The
+[terminal tests](tests/terminal.py) cover partial replies and full buffers.
+
 The default Linux build needs ALSA development headers. Install the Opus
 development package or use a CMake toolchain for the bundled library.
 `--no-voice` skips live audio at runtime. `--no-default-features` omits

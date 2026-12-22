@@ -96,7 +96,11 @@ impl Session {
         if mouse {
             execute!(stdout, EnableMouseCapture)?;
         }
-        if terminal::supports_keyboard_enhancement().unwrap_or(false) {
+        // A multiplexer may forward keyboard flags but drop the device
+        // attributes reply, blocking Crossterm's capability query in raw
+        // mode. Request events directly on Unix. Only a received F8 release
+        // enables keyboard talk. Windows supplies native key events.
+        if cfg!(unix) {
             execute!(
                 stdout,
                 PushKeyboardEnhancementFlags(

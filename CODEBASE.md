@@ -9,14 +9,14 @@ verification and remaining live work.
 | Path | Responsibility |
 | --- | --- |
 | [main.rs](src/main.rs) | CLI, Tokio runtime, terminal loop, effect routing and shutdown |
-| [terminal.rs](src/terminal.rs) | Terminal guard, capability detection, masked login and failure handling |
+| [terminal.rs](src/terminal.rs) | Terminal guard, input modes, masked login and failure handling |
 | [app/state.rs](src/app/state.rs) | One `AppState` with navigation, timelines, dialogs, members, capabilities and call state |
 | [app/action.rs](src/app/action.rs) | User intent, typed moderation targets and duration presets |
 | [app/event.rs](src/app/event.rs) | Service observations, Discord commands and outgoing effects |
 | [app/navigation.rs](src/app/navigation.rs) | Action dispatch, focus, channel selection and pagination |
 | [app/update.rs](src/app/update.rs) | Ordered service events, roster batching, message changes and connection status |
 | [app/](src/app/) | Guild reconciliation, DM discovery, composer editing, dialogs, preferences and voice rules |
-| [input/](src/input/) | Keyboard, focus, paste, mouse and resize events translated into shared actions |
+| [input/](src/input/) | Keyboard and mouse release detection, focus, paste and resize events translated into shared actions |
 | [ui/](src/ui/) | Ratatui drawing, layout, theme, panels, Markdown, composer, dialogs and mouse regions |
 | [models/](src/models/) | Typed IDs, guild roster, room permissions, messages and in-memory timelines |
 | [discord/](src/discord/) | Serenity Gateway, cache conversion, REST, permission checks and moderation |
