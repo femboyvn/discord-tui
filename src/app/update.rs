@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::models::{GuildId, Presence as Status};
+use crate::models::{GuildId, MessageChange, Presence as Status};
 use std::{
     collections::HashSet,
     time::{Duration, Instant},
@@ -202,21 +202,15 @@ impl AppState {
                 attachments,
                 reactions,
             } => {
-                if let Some(m) = self
-                    .chats
-                    .get_mut(&channel)
-                    .and_then(|c| c.live_message(id))
-                {
-                    if let Some(text) = body {
-                        m.edited = true;
-                        m.body = text;
-                    }
-                    if let Some(files) = attachments {
-                        m.attachments = files;
-                    }
-                    if let Some(reactions) = reactions {
-                        m.reactions = reactions;
-                    }
+                if let Some(chat) = self.chats.get_mut(&channel) {
+                    chat.change(
+                        id,
+                        MessageChange::Patch {
+                            body,
+                            attachments,
+                            reactions,
+                        },
+                    );
                 }
             }
             Reaction {
@@ -226,36 +220,8 @@ impl AppState {
                 add,
                 mine,
             } => {
-                if let Some(m) = self
-                    .chats
-                    .get_mut(&channel)
-                    .and_then(|c| c.live_message(message))
-                {
-                    match (emoji, add) {
-                        (None, _) => m.reactions.clear(),
-                        (Some(emoji), None) => m.reactions.retain(|r| r.emoji != emoji),
-                        (Some(emoji), Some(add)) => {
-                            if let Some(r) = m.reactions.iter_mut().find(|r| r.emoji == emoji) {
-                                if !mine || r.mine != add {
-                                    r.count = if add {
-                                        r.count.saturating_add(1)
-                                    } else {
-                                        r.count.saturating_sub(1)
-                                    };
-                                }
-                                if mine {
-                                    r.mine = add;
-                                }
-                                m.reactions.retain(|r| r.count != 0);
-                            } else if add {
-                                m.reactions.push(crate::models::Reaction {
-                                    emoji,
-                                    count: 1,
-                                    mine,
-                                });
-                            }
-                        }
-                    }
+                if let Some(chat) = self.chats.get_mut(&channel) {
+                    chat.change(message, MessageChange::Reaction { emoji, add, mine });
                 }
             }
             Updated(msg) => {
@@ -302,7 +268,10 @@ impl AppState {
                     && let Some(chat) = self.chats.get_mut(&msg.channel)
                     && let Some((_, sent)) = chat.sending.take_if(|(id, _)| *id == request)
                 {
-                    if sent == chat.draft {
+                    if sent.text == chat.draft.text
+                        && sent.edit == chat.draft.edit
+                        && sent.reply == chat.draft.reply
+                    {
                         chat.draft = chat.suspended.take().unwrap_or_default();
                     }
                     if !chat.deleted.contains(&msg.id) {

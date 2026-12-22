@@ -331,7 +331,7 @@ impl AppState {
             && chat.loading.is_none()
         {
             self.request_sequence = self.request_sequence.wrapping_add(1);
-            chat.begin_recent(self.request_sequence, self.config.chat.history_page_size);
+            chat.begin_page(self.request_sequence, None);
             out.push(Effect::Discord(Command::History {
                 request: self.request_sequence,
                 channel: id,
@@ -442,7 +442,7 @@ impl AppState {
                     && (chosen <= oldest || chat.messages.range(oldest..chosen).take(6).count() < 6)
                 {
                     self.request_sequence = self.request_sequence.wrapping_add(1);
-                    chat.loading = Some(self.request_sequence);
+                    chat.begin_page(self.request_sequence, Some(oldest));
                     out.push(Effect::Discord(Command::History {
                         request: self.request_sequence,
                         channel,

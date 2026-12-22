@@ -164,6 +164,100 @@ fn old_send_responses_cannot_complete_a_new_send_after_access_returns() {
 }
 
 #[test]
+fn older_pages_refresh_missed_edits_and_deletions_only_within_their_range() {
+    let mut app = mock::demo();
+    let ch = mock::GENERAL;
+    app.observe(AppEvent::Connected(false));
+    app.observe(AppEvent::Connected(true));
+    app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
+        channel: ch,
+        messages: (100..150).map(|id| msg(ch, id, "recent")).collect(),
+        more: true,
+    });
+    app.dispatch(Action::Step(-46));
+    app.observe(AppEvent::MessagePatch {
+        channel: ch,
+        id: MessageId::new(6),
+        body: Some("newer live edit".into()),
+        attachments: None,
+        reactions: None,
+    });
+    app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
+        channel: ch,
+        messages: vec![
+            msg(ch, 100, "outside the requested page"),
+            msg(ch, 6, "cached edit"),
+            msg(ch, 5, "edited while offline"),
+            msg(ch, 3, "older"),
+        ],
+        more: true,
+    });
+    let messages = &app.chats[&ch].messages;
+    assert_eq!(messages[&MessageId::new(5)].body, "edited while offline");
+    assert!(!messages.contains_key(&MessageId::new(4)));
+    assert!(messages.contains_key(&MessageId::new(2)));
+    assert_eq!(messages[&MessageId::new(6)].body, "newer live edit");
+    assert_eq!(messages[&MessageId::new(100)].body, "recent");
+}
+
+#[test]
+fn partial_edits_arriving_before_the_first_page_are_merged_in_order() {
+    let mut app = mock::demo();
+    let ch = mock::GENERAL;
+    let id = MessageId::new(50);
+    app.chats.remove(&ch);
+    app.dispatch(Action::Open(ch));
+    for (body, attachments) in [
+        (Some("live body".into()), None),
+        (
+            None,
+            Some(vec![(
+                "sample.txt".into(),
+                "https://example.invalid/file".into(),
+            )]),
+        ),
+    ] {
+        app.observe(AppEvent::MessagePatch {
+            channel: ch,
+            id,
+            body,
+            attachments,
+            reactions: None,
+        });
+    }
+    app.observe(AppEvent::Reaction {
+        channel: ch,
+        message: id,
+        emoji: Some("🧭".into()),
+        add: Some(true),
+        mine: true,
+    });
+    app.observe(AppEvent::HistoryLoaded {
+        request: app.chats[&ch].loading.unwrap(),
+        channel: ch,
+        messages: vec![msg(ch, 50, "before edit")],
+        more: false,
+    });
+    let message = &app.chats[&ch].messages[&id];
+    assert_eq!(message.body, "live body");
+    assert!(message.edited && message.reactions[0].mine);
+    assert_eq!(message.attachments[0].0, "sample.txt");
+}
+
+#[test]
+fn cursor_movement_during_send_does_not_leave_a_duplicate_ready_to_send() {
+    let mut app = mock::demo();
+    type_text(&mut app, "ihello");
+    let sent = key(&mut app, Enter);
+    key(&mut app, Left);
+    complete(&mut app, sent);
+    assert!(app.chat().unwrap().draft.text.is_empty());
+    assert!(key(&mut app, Enter).is_empty());
+}
+
+#[test]
 fn delayed_send_or_failure_does_not_erase_newer_input() {
     let mut app = mock::demo();
     type_text(&mut app, "ihello");
