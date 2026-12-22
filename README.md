@@ -115,8 +115,10 @@ A ban preserves message history.
 Focus loss, an undersized terminal, connection loss or audio errors stop
 transmission. After recovery, unmute again. `GW` is Discord Gateway latency,
 which can differ from audio latency. If input is unavailable the bot can
-listen with a working output device. If output is unavailable, text and
-moderation still work.
+listen with a working output device. After reconnecting a microphone,
+press F9 and choose Save to retry the same input while listening. Use
+F5 to unmute after it returns. If output is unavailable, text and moderation
+still work.
 
 ## Preferences and privacy
 

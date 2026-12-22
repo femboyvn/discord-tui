@@ -23,6 +23,7 @@ use tokio::{
 #[derive(Clone)]
 pub(super) struct Settings {
     pub devices: Voice,
+    pub device_request: u64,
     pub controls: Controls,
     pub gains: HashMap<UserId, f32>,
 }
@@ -176,6 +177,7 @@ impl VoiceService {
                 self.revoke();
                 let (tx, settings) = watch::channel(Settings {
                     devices: settings,
+                    device_request: 0,
                     controls: Controls {
                         muted: true,
                         deaf: false,
@@ -199,9 +201,10 @@ impl VoiceService {
             VoiceCommand::Sync { session, controls } => {
                 self.update(session, |s| s.controls = controls)
             }
-            VoiceCommand::Configure { session, settings } => {
-                self.update(session, |s| s.devices = settings)
-            }
+            VoiceCommand::Configure { session, settings } => self.update(session, |s| {
+                s.devices = settings;
+                s.device_request = s.device_request.wrapping_add(1);
+            }),
             VoiceCommand::Volume {
                 session,
                 user,

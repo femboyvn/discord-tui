@@ -361,6 +361,8 @@ impl Connection<'_> {
         let settings = self.target.settings.borrow_and_update().clone();
         let change = self.settings.devices.input_device != settings.devices.input_device
             || self.settings.devices.output_device != settings.devices.output_device;
+        let retry = self.settings.device_request != settings.device_request
+            && self.audio.as_ref().is_some_and(|audio| audio.tap.is_none());
         let sync = self.settings.controls != settings.controls;
         if self.settings.gains != settings.gains {
             self.rx
@@ -376,6 +378,16 @@ impl Connection<'_> {
         }
         if let Some(audio) = &self.audio {
             audio.levels.update(&self.settings.devices);
+        }
+        if retry {
+            self.pause("Retrying microphone · muted").await?;
+            self.audio
+                .as_mut()
+                .ok_or(NO_DEVICE)?
+                .retry_input(self.settings.devices.input_device.clone())
+                .await
+                .map_err(|_| NO_DEVICE)?;
+            self.ready().await?;
         }
         if sync {
             self.controls(self.settings.controls).await?;
@@ -482,6 +494,89 @@ mod tests {
     use super::*;
     use crate::voice::VoiceService;
     use serenity::{futures::channel::mpsc::unbounded, gateway::VoiceGatewayManager};
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    #[ignore = "run with ALSA_CONFIG_PATH set to tests/alsa-null.conf"]
+    async fn synthetic_alsa_save_retries_a_returned_input_without_changing_its_name() {
+        use crate::{
+            config::Voice,
+            voice::{Gate, VoiceCommand},
+        };
+        let path = std::env::var_os("ALSA_CONFIG_PATH").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            include_str!("../../tests/alsa-null.conf")
+        );
+        let (tx, _rx) = mpsc::channel(10);
+        let mut service = VoiceService::spawn(tx);
+        let bridge = service.bridge();
+        bridge.gateway(true);
+        let gate = Gate::default();
+        let devices = Voice::default();
+        let guild = GuildId::new(1);
+        let bot = UserId::new(2);
+        // Simulate opening the selected device while its input is absent.
+        let mut audio = Audio::open(
+            Voice {
+                input_device: "unplugged".into(),
+                ..devices.clone()
+            },
+            gate.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(audio.tap.is_none() && audio.output.is_some());
+        service.submit(VoiceCommand::Join {
+            session: 1,
+            guild,
+            channel: ChannelId::new(3),
+            gate: gate.clone(),
+            settings: devices.clone(),
+        });
+        let target = bridge.target.borrow().clone().unwrap();
+        let settings = target.settings.borrow().clone();
+        let (rx, _link) = Receiver::new(bot, gate.clone());
+        rx.playout.lock().unwrap().output = audio.output.take();
+        let ctx = Context {
+            bot,
+            cache: Default::default(),
+            shards: Default::default(),
+        };
+        let (events, mut reports) = mpsc::channel(8);
+        let mut connection = Connection {
+            bridge: &bridge,
+            ctx: &ctx,
+            events: &events,
+            target,
+            rx,
+            call: Arc::new(Mutex::new(Call::standalone(guild, bot))),
+            audio: Some(audio),
+            settings,
+            playing: None,
+        };
+        service.submit(VoiceCommand::Configure {
+            session: 1,
+            settings: devices,
+        });
+        connection.update().await.unwrap();
+        assert!(connection.audio.as_ref().unwrap().tap.is_some());
+        assert!(connection.rx.playout.lock().unwrap().output.is_some());
+        assert!(gate.ticket().is_none() && connection.playing.is_none());
+        let mut ready = false;
+        while let Ok(event) = reports.try_recv() {
+            ready |= matches!(
+                event,
+                AppEvent::Voice(VoiceEvent::Ready {
+                    session: 1,
+                    microphone: true
+                })
+            );
+        }
+        assert!(ready);
+        service.shutdown().await;
+    }
 
     #[tokio::test]
     async fn switch_waits_for_the_old_guilds_leave_before_starting_another_call() {

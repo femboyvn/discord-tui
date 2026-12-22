@@ -28,11 +28,17 @@ use super::{
 use crate::config::Voice;
 use cpal::{SampleFormat, Stream, traits::StreamTrait};
 use std::sync::{Arc, mpsc};
+use tokio::sync::oneshot;
+
+struct RetryInput {
+    name: String,
+    result: oneshot::Sender<Option<Tap>>,
+}
 
 /// The sender owns the hardware lifetime. CPAL streams stay on their
 /// creation thread, including during device shutdown and when a join is cancelled.
 pub struct Audio {
-    _lifetime: mpsc::Sender<()>,
+    device: mpsc::Sender<RetryInput>,
     pub levels: Arc<Levels>,
     pub tap: Option<Tap>,
     pub output: Option<Output>,
@@ -40,8 +46,8 @@ pub struct Audio {
 
 impl Audio {
     pub async fn open(settings: Voice, gate: Gate, test_only: bool) -> Result<Self, ()> {
-        let (ready, wait) = tokio::sync::oneshot::channel();
-        let (lifetime, stop) = mpsc::channel();
+        let (ready, wait) = oneshot::channel();
+        let (device, requests) = mpsc::channel();
         std::thread::Builder::new()
             .name("audio-devices".into())
             .spawn(move || {
@@ -57,24 +63,45 @@ impl Audio {
                     };
                     Some(pair)
                 };
-                let microphone = microphone(&host, &settings.input_device, &levels, gate);
-                if test_only && microphone.is_none() {
+                let input = microphone(&host, &settings.input_device, &levels, gate.clone());
+                if test_only && input.is_none() {
                     return;
                 }
                 let (_output_stream, output) = speakers.unzip();
-                let (_input_stream, tap) = microphone.unzip();
+                let (mut input_stream, tap) = input.unzip();
                 let audio = Audio {
-                    _lifetime: lifetime,
-                    levels,
+                    device,
+                    levels: levels.clone(),
                     tap,
                     output,
                 };
-                if ready.send(audio).is_ok() {
-                    let _ = stop.recv();
+                if ready.send(audio).is_err() {
+                    return;
+                }
+                // A microphone can return without a name change. Keep the
+                // working output stream alive during an explicit input retry.
+                for request in requests {
+                    let mut tap = None;
+                    if input_stream.is_none() {
+                        (input_stream, tap) =
+                            microphone(&host, &request.name, &levels, gate.clone()).unzip();
+                    }
+                    let _ = request.result.send(tap);
                 }
             })
             .map_err(|_| ())?;
         wait.await.map_err(|_| ())
+    }
+
+    pub async fn retry_input(&mut self, name: String) -> Result<(), ()> {
+        if self.tap.is_none() {
+            let (result, wait) = oneshot::channel();
+            self.device
+                .send(RetryInput { name, result })
+                .map_err(|_| ())?;
+            self.tap = wait.await.map_err(|_| ())?;
+        }
+        Ok(())
     }
 }
 

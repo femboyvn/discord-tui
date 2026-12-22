@@ -328,6 +328,30 @@ fn offline_voice_moves_the_bot_between_rooms_and_leaves_without_hardware() {
 }
 
 #[test]
+fn saving_the_same_settings_offers_a_muted_microphone_retry() {
+    let mut app = call();
+    let session = app.call.session;
+    app.observe(AppEvent::Voice(VoiceEvent::Ready {
+        session,
+        microphone: false,
+    }));
+    assert!(app.status.contains("F9"));
+    assert!(!app.call.unmuted && app.call.connected && !app.can_speak());
+    key(&mut app, F(9));
+    let actions = app.dispatch(Action::Choose(7));
+    assert!(actions.iter().any(|e| matches!(
+        e, Effect::Voice(VoiceCommand::Configure { session: id, settings })
+            if *id == session && settings.input_device == "default"
+    )));
+    app.observe(AppEvent::Voice(VoiceEvent::Ready {
+        session,
+        microphone: true,
+    }));
+    key(&mut app, F(8));
+    assert!(app.can_speak() && !app.call.unmuted && app.call.gate.ticket().is_none());
+}
+
+#[test]
 fn voice_settings_are_usable_at_minimum_size_and_cancel_discards_changes() {
     let mut app = call();
     key(&mut app, F(8));

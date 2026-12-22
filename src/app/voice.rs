@@ -248,7 +248,7 @@ impl AppState {
                 self.status = if microphone {
                     "Connected · muted · F5 to enable microphone"
                 } else {
-                    "Connected · no microphone · listening only"
+                    "Listen only · no microphone · F9 Save to retry"
                 }
                 .into();
             }
