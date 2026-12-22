@@ -2,11 +2,13 @@
 
 import fcntl
 import os
+from pathlib import Path
 import pty
 import select
 import signal
 import struct
 import sys
+import tempfile
 import termios
 import time
 import unittest
@@ -15,6 +17,11 @@ BINARY = sys.argv.pop(1) if len(sys.argv) > 1 else "target/debug/discord-tui"
 
 
 class TerminalTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Path(directory.name)
+
     def start(self, *args, invalid_token=False, enhanced=False):
         self.enhanced = enhanced
         master, slave = pty.openpty()
@@ -37,7 +44,8 @@ class TerminalTest(unittest.TestCase):
             if invalid_token:
                 os.environ["DISCORD_BOT_TOKEN"] = "bad synthetic value"
             os.environ["TERM"] = "xterm-256color"
-            os.environ["XDG_CONFIG_HOME"] = "/nonexistent/discord-tui-pty"
+            os.environ["XDG_CONFIG_HOME"] = str(self.home)
+            os.environ["XDG_DATA_HOME"] = str(self.home)
             os.execv(BINARY, [BINARY, *args])
         self.addCleanup(self.stop_if_running)
 
@@ -48,6 +56,7 @@ class TerminalTest(unittest.TestCase):
         if self.pid:
             os.kill(self.pid, signal.SIGKILL)
             os.waitpid(self.pid, 0)
+            self.pid = None
 
     def wait(self, pattern):
         deadline = time.monotonic() + 8
@@ -89,6 +98,41 @@ class TerminalTest(unittest.TestCase):
         self.wait(b"Shortcuts")
         os.write(self.master, b"\x03")
         self.finish()
+
+    def test_demo_settings_and_new_dm_do_not_survive_restart(self):
+        config = self.home / "preferences.toml"
+        original = Path("examples/config.toml").read_bytes()
+        config.write_bytes(original)
+        modified = config.stat().st_mtime_ns
+        down = b"\x1b[B"
+        for restart in (False, True):
+            self.start("--demo", "--config", str(config), invalid_token=True)
+            self.wait(b"general")
+            self.assertNotIn(b"bad synthetic", self.output)
+            if not restart:
+                os.write(self.master, b"d123456\r")
+                self.wait(b"Forget DM")
+            os.write(self.master, b"\x1bOQ")  # F2
+            self.wait(b"Save for this session")
+            self.wait(b"24h")
+            if not restart:
+                os.write(self.master, down * 3 + b"\r" + down * 4 + b"\r")
+                self.wait(b"Demo settings applied for this session")
+            self.output = b""
+            os.write(self.master, b"\r" if restart else b"\x1b[20~")
+            self.wait(b"Input device")
+            self.wait(b"70%")
+            if not restart:
+                # Change the input gain, save, then reopen F9 to verify it.
+                self.output = b""
+                os.write(self.master, down + b"\x1b[C" + down * 6 + b"\r\x1b[20~")
+                self.wait(b"Input device")
+                self.wait(b"75%")
+            os.write(self.master, b"\x03")
+            self.finish()
+            self.assertEqual(config.read_bytes(), original)
+            self.assertEqual(config.stat().st_mtime_ns, modified)
+            self.assertEqual(list(self.home.iterdir()), [config])
 
     def test_demo_switches_conversations_and_opens_audio_settings(self):
         self.start("--demo")
