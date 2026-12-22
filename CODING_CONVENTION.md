@@ -56,9 +56,9 @@ Keep the default suite runnable without a token, network or audio device.
 | --- | --- |
 | Rendering | Snapshot the resize notice at 59 columns, chat overlays at 60 and 89, collapsible members at 90 and 119, and all four panels at 120 |
 | Input | Focus cycling, composer shortcuts, mouse hit detection, compact voice controls |
-| Conversations | Overlapping pages, duplicate events, late history, drafts, DM forget and restart |
+| Conversations | Overlapping pages, partial edits during loading, revoked private membership, draft changes, DM forget and restart |
 | Moderation | Missing permissions, higher roles, invalid targets, default No, cancellation and single submission |
-| Voice | Synthetic mixing and resampling, buffer limits, unreliable release events, every stop condition |
+| Voice | Synthetic mixing and resampling, buffer limits, unreliable release events, every stop condition, delayed leave confirmation and same-name device recovery |
 | Recovery | Network reconnect, device loss, continued text use and terminal cleanup |
 
 ## Rust checks

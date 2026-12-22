@@ -97,7 +97,10 @@ A ban preserves message history.
 
 1. Select a voice or Stage channel and press Enter, or left-click it.
    Right-click opens its text chat. Switching conversations leaves the
-   current call running. Joining another call ends the first.
+   current call running. Check the active server and room in the call
+   panel or [compact header](tests/snapshots/voice-60x14.txt). Joining
+   another call waits for Discord to confirm departure from the first.
+   If the switch fails, check your connection and retry.
 2. Calls start **muted in push-to-talk mode**. Switch focus away from the
    terminal and back once to prove that it reports focus changes. A left
    click and release enables the mouse hold control. **Tap F8 once** to

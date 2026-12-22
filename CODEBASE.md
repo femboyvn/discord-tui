@@ -51,21 +51,25 @@ the transmit gate and retains unsent drafts.
 ## Conversations
 
 1. `discord/gateway.rs` converts Serenity events via `discord/convert.rs`.
-   A full server snapshot initializes visible channels and threads. Role
-   and channel changes recompute access. Thread lists use visible parents
-   and private thread membership. Member chunks and presence changes
-   rebuild each affected roster at most once per batch. After an outage,
-   every interrupted shard must report Ready or Resume before the client
-   reports a restored connection.
+   It reads the current server cache when the event queue has space.
+   If the bot is missing, a member chunk must establish access before
+   the first full snapshot. Server updates refresh the cached owner and
+   name. Role and channel changes recompute access. Member and presence
+   events rebuild each affected roster at most once per batch.
+   The client checks runner state as well as Gateway callbacks. Every
+   interrupted shard must report Ready or Resume before recovery.
 2. `app/navigation.rs` keeps the selected server and sidebar row by ID as
    lists reorder. Opening a room requests up to 50 recent messages by
    default. `discord/client.rs` limits concurrent requests.
    `discord/requests.rs` checks the current channel before fetching
-   history, sending, editing or reacting. The app matches send and history
-   results to pending request IDs, even if the room has been reopened.
-3. `Timeline` merges by message ID. A refresh tracks messages eligible for
-   replacement so live edits take precedence. Older pages use Discord's
-   cursor, including after a gap. Unopened conversations keep one page of
+   history, sending, editing or reacting. Send, history and archive
+   results must match a pending request ID. Private thread membership
+   changes invalidate archive requests for the server. On a fresh login,
+   private archives must be requested again.
+3. [Timeline](src/models/timeline.rs) merges by message ID. Each page
+   reconciles only its own range and replays live edits and reactions
+   that arrived during loading. Older pages use Discord's cursor,
+   including after a gap. Unopened conversations keep one page of
    bodies and a separate unread count. A temporary outage preserves unsent
    text and clears inaccessible history. Permanent removal discards the room.
 4. `app/dms.rs` accepts remembered ID pairs only for the current bot. The
@@ -80,18 +84,23 @@ message ID. `discord/permissions.rs` checks effective permissions, role
 rank and target eligibility. `app/dialogs.rs` defaults to No and consumes
 the dialog on submission. After Yes, the REST worker obtains current
 target data and repeats the checks in `discord/moderation.rs` before issuing
-the operation. No cancellation path submits a moderation command.
+the operation. For live edits and deletes the app verifies message identity
+and author. The service also fetches the original message when the bot
+has Read Message History. No cancellation path submits a moderation command.
 
 ## Voice and audio
 
 `app/voice.rs` owns the visible call. Its channel stays independent of
 the current text conversation. `voice/service.rs` connects the Serenity
 client to one Songbird manager. Watch channels carry the latest target
-and settings. `voice/connection.rs` tears down an old call before joining
-another and ignores obsolete controls using a session number.
+and settings. `voice/connection.rs` revokes the old gate and waits for
+the bot's departure from the previous server before joining another
+channel. Failed departures cancel a pending switch. Session numbers
+keep delayed controls from affecting a new call.
 
-`voice/devices.rs` owns CPAL streams on a separate thread. The capture and
-playback callbacks communicate through bounded audio buffers. The atomic
+`voice/devices.rs` owns CPAL streams on a separate thread. F9 Save
+retries a missing input while the current output continues to play.
+The callbacks communicate through bounded audio buffers. The atomic
 gate invalidates an old transmission on release or failure. Its generation
 is checked both on capture and when Songbird reads from the microphone.
 Voice samples never travel through `AppEvent` or persistence. See the
