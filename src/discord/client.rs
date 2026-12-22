@@ -108,6 +108,7 @@ async fn run(
         events: events.clone(),
         bot,
         links: Default::default(),
+        awaiting_bot: Default::default(),
     });
     let builder = ClientBuilder::new_with_http(http, intents()).event_handler_arc(handler.clone());
     #[cfg(feature = "voice")]

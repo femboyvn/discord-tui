@@ -4,7 +4,10 @@ use crate::{
     models::{Room, User as UiUser},
 };
 use serenity::{all::*, async_trait};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 use tokio::sync::{Mutex, mpsc::Sender};
 
 #[derive(Default)]
@@ -17,6 +20,7 @@ pub(super) struct Gateway {
     pub events: Sender<Event>,
     pub bot: UserId,
     pub links: Mutex<ShardLinks>,
+    pub awaiting_bot: Mutex<HashSet<GuildId>>,
     #[cfg(feature = "voice")]
     pub voice: Option<crate::voice::VoiceBridge>,
 }
@@ -80,14 +84,63 @@ impl Gateway {
         }
     }
 
-    async fn catalog(&self, ctx: &Context, id: GuildId) {
-        let snapshot = ctx.cache.guild(id).map(|g| convert::catalog(&g, self.bot));
-        if let Some((g, rooms)) = snapshot {
-            #[cfg(feature = "voice")]
-            if let Some(v) = &self.voice {
-                v.permissions(id, &rooms);
+    async fn catalog(&self, cache: &Cache, id: GuildId) {
+        self.publish_guild(cache, id, false).await;
+    }
+
+    async fn publish_guild(&self, cache: &Cache, id: GuildId, initial: bool) {
+        // A handler can wait behind other events. Hold no snapshot across
+        // that wait, and keep the cache read guard through publication.
+        let Ok(slot) = self.events.reserve().await else {
+            return;
+        };
+        let mut awaiting = self.awaiting_bot.lock().await;
+        let Some(current) = cache.guild(id) else {
+            awaiting.remove(&id);
+            return;
+        };
+        if !current.members.contains_key(&self.bot) {
+            // The member chunk will populate the same permission source
+            // used for REST and voice. Never publish an unverified view.
+            if awaiting.insert(id) {
+                #[cfg(feature = "voice")]
+                if let Some(v) = &self.voice {
+                    v.permissions(id, &[]);
+                }
+                slot.send(Event::GuildUnavailable(id));
             }
-            self.emit(Event::Catalog(Box::new(g), rooms)).await;
+            return;
+        }
+        let full = awaiting.remove(&id) || initial;
+        drop(awaiting);
+        let (guild, rooms) = if full {
+            convert::snapshot(&current, self.bot)
+        } else {
+            convert::catalog(&current, self.bot)
+        };
+        #[cfg(feature = "voice")]
+        if let Some(v) = &self.voice {
+            v.permissions(id, &rooms);
+        }
+        slot.send(if full {
+            Event::GuildLoaded(Box::new(guild), rooms)
+        } else {
+            Event::Catalog(Box::new(guild), rooms)
+        });
+    }
+
+    async fn update_metadata(&self, cache: &Cache, guild: PartialGuild) {
+        // Serenity 0.12 dispatches this event without updating its cache.
+        // Rebuild its non-exhaustive, transparent wrapper in memory to use
+        // the library's cache update without replacing members or channels.
+        let id = guild.id;
+        let event =
+            serde_json::to_value(guild).and_then(serde_json::from_value::<GuildUpdateEvent>);
+        if let Ok(mut event) = event {
+            cache.update(&mut event);
+            self.catalog(cache, id).await;
+        } else {
+            self.emit(Event::GuildUnavailable(id)).await;
         }
     }
 
@@ -143,28 +196,20 @@ impl EventHandler for Gateway {
         }
     }
 
-    async fn guild_create(&self, ctx: Context, mut guild: Guild, _: Option<bool>) {
+    async fn guild_create(&self, ctx: Context, guild: Guild, _: Option<bool>) {
         let id = guild.id;
-        // A REST fallback fills this snapshot only. Still request members
-        // so the shared Serenity cache can authorize later REST/voice work.
-        let missing_bot = !guild.members.contains_key(&self.bot);
-        let incomplete = missing_bot || guild.members.len() < guild.member_count as usize;
-        if missing_bot && let Ok(me) = ctx.http.get_member(id, self.bot).await {
-            guild.members.insert(self.bot, me);
-        }
-        let (guild, rooms) = convert::snapshot(&guild, self.bot);
-        #[cfg(feature = "voice")]
-        if let Some(v) = &self.voice {
-            v.permissions(id, &rooms);
-        }
-        self.emit(Event::GuildLoaded(Box::new(guild), rooms)).await;
-        if incomplete {
+        if !guild.members.contains_key(&self.bot)
+            || guild.members.len() < guild.member_count as usize
+        {
             ctx.shard
                 .chunk_guild(id, None, true, ChunkGuildFilter::None, None);
         }
+        drop(guild);
+        self.publish_guild(&ctx.cache, id, true).await;
     }
 
     async fn guild_delete(&self, _: Context, g: UnavailableGuild, _: Option<Guild>) {
+        self.awaiting_bot.lock().await.remove(&g.id);
         #[cfg(feature = "voice")]
         if let Some(v) = &self.voice {
             v.permissions(g.id, &[]);
@@ -178,12 +223,12 @@ impl EventHandler for Gateway {
     }
 
     async fn guild_update(&self, ctx: Context, _: Option<Guild>, g: PartialGuild) {
-        self.catalog(&ctx, g.id).await;
+        self.update_metadata(&ctx.cache, g).await;
     }
 
     async fn guild_members_chunk(&self, ctx: Context, c: GuildMembersChunkEvent) {
         if c.members.contains_key(&self.bot) {
-            self.catalog(&ctx, c.guild_id).await;
+            self.catalog(&ctx.cache, c.guild_id).await;
         }
         let members = c.members.values().map(convert::member).collect();
         let presence = c
@@ -201,7 +246,10 @@ impl EventHandler for Gateway {
         .await;
     }
 
-    async fn guild_member_addition(&self, _: Context, m: Member) {
+    async fn guild_member_addition(&self, ctx: Context, m: Member) {
+        if m.user.id == self.bot {
+            self.catalog(&ctx.cache, m.guild_id).await;
+        }
         self.emit(Event::Members {
             guild: m.guild_id,
             members: vec![convert::member(&m)],
@@ -219,7 +267,7 @@ impl EventHandler for Gateway {
         ev: GuildMemberUpdateEvent,
     ) {
         if ev.user.id == self.bot {
-            self.catalog(&ctx, ev.guild_id).await;
+            self.catalog(&ctx.cache, ev.guild_id).await;
         }
         let member = new.as_ref().map(convert::member).or_else(|| {
             ctx.cache
@@ -265,28 +313,28 @@ impl EventHandler for Gateway {
     }
 
     async fn channel_create(&self, ctx: Context, c: GuildChannel) {
-        self.catalog(&ctx, c.guild_id).await;
+        self.catalog(&ctx.cache, c.guild_id).await;
     }
     async fn category_create(&self, ctx: Context, c: GuildChannel) {
-        self.catalog(&ctx, c.guild_id).await;
+        self.catalog(&ctx.cache, c.guild_id).await;
     }
     async fn channel_update(&self, ctx: Context, _: Option<GuildChannel>, c: GuildChannel) {
-        self.catalog(&ctx, c.guild_id).await;
+        self.catalog(&ctx.cache, c.guild_id).await;
     }
     async fn channel_delete(&self, ctx: Context, c: GuildChannel, _: Option<Vec<Message>>) {
-        self.catalog(&ctx, c.guild_id).await;
+        self.catalog(&ctx.cache, c.guild_id).await;
     }
     async fn category_delete(&self, ctx: Context, c: GuildChannel) {
-        self.catalog(&ctx, c.guild_id).await;
+        self.catalog(&ctx.cache, c.guild_id).await;
     }
     async fn guild_role_create(&self, ctx: Context, r: Role) {
-        self.catalog(&ctx, r.guild_id).await;
+        self.catalog(&ctx.cache, r.guild_id).await;
     }
     async fn guild_role_update(&self, ctx: Context, _: Option<Role>, r: Role) {
-        self.catalog(&ctx, r.guild_id).await;
+        self.catalog(&ctx.cache, r.guild_id).await;
     }
     async fn guild_role_delete(&self, ctx: Context, g: GuildId, _: RoleId, _: Option<Role>) {
-        self.catalog(&ctx, g).await;
+        self.catalog(&ctx.cache, g).await;
     }
     async fn thread_create(&self, ctx: Context, c: GuildChannel) {
         self.thread_changed(&ctx, &c).await;
@@ -407,10 +455,115 @@ mod tests {
             events,
             bot: crate::mock::BOT,
             links: Mutex::default(),
+            awaiting_bot: Mutex::default(),
             #[cfg(feature = "voice")]
             voice: None,
         };
         (gateway, rx)
+    }
+
+    fn server() -> Guild {
+        let mut guild = Guild::default();
+        guild.id = GuildId::new(1);
+        guild.name = "First".into();
+        guild.owner_id = UserId::new(1);
+        let mut role = Role::default();
+        role.id = guild.id.everyone_role();
+        role.guild_id = guild.id;
+        role.permissions = Permissions::VIEW_CHANNEL | Permissions::SEND_MESSAGES;
+        guild.roles.insert(role.id, role);
+        let mut me = Member::default();
+        me.guild_id = guild.id;
+        me.user.id = crate::mock::BOT;
+        me.user.bot = true;
+        guild.members.insert(me.user.id, me);
+        let mut channel = GuildChannel::default();
+        channel.id = ChannelId::new(20);
+        channel.guild_id = guild.id;
+        channel.kind = ChannelType::Text;
+        guild.channels.insert(channel.id, channel);
+        guild
+    }
+
+    fn cache_server(cache: &Cache, server: &Guild) {
+        let mut create: GuildCreateEvent =
+            serde_json::from_value(serde_json::to_value(server).unwrap()).unwrap();
+        cache.update(&mut create);
+    }
+
+    #[tokio::test]
+    async fn delayed_guild_load_cannot_restore_a_removed_server() {
+        let (gateway, mut events) = gateway();
+        let cache = Cache::default();
+        let guild = server();
+        cache_server(&cache, &guild);
+        let mut delete: GuildDeleteEvent =
+            serde_json::from_value(serde_json::json!({"id": guild.id, "unavailable": false}))
+                .unwrap();
+        cache.update(&mut delete);
+        gateway.publish_guild(&cache, guild.id, true).await;
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn delayed_guild_load_uses_current_access_before_publishing() {
+        let (gateway, mut events) = gateway();
+        let cache = Cache::default();
+        let old = server();
+        let mut now = old.clone();
+        now.roles
+            .get_mut(&now.id.everyone_role())
+            .unwrap()
+            .permissions = Permissions::empty();
+        cache_server(&cache, &now);
+        gateway.publish_guild(&cache, old.id, true).await;
+        let Event::GuildLoaded(_, rooms) = events.try_recv().unwrap() else {
+            panic!("missing server")
+        };
+        assert!(rooms.is_empty());
+    }
+
+    #[tokio::test]
+    async fn missing_bot_waits_for_the_shared_cache_then_publishes_a_full_snapshot() {
+        let (gateway, mut events) = gateway();
+        let cache = Cache::default();
+        let mut guild = server();
+        let me = guild.members.remove(&gateway.bot).unwrap();
+        cache_server(&cache, &guild);
+        gateway.publish_guild(&cache, guild.id, true).await;
+        assert!(matches!(events.try_recv(), Ok(Event::GuildUnavailable(id)) if id == guild.id));
+        let mut chunk: GuildMembersChunkEvent = serde_json::from_value(serde_json::json!({
+            "guild_id": guild.id, "members": [me], "chunk_index": 0, "chunk_count": 1
+        }))
+        .unwrap();
+        cache.update(&mut chunk);
+        gateway.catalog(&cache, guild.id).await;
+        let Event::GuildLoaded(current, rooms) = events.try_recv().unwrap() else {
+            panic!("expected full server")
+        };
+        assert!(current.members.contains_key(&gateway.bot));
+        assert_eq!(rooms.len(), 1);
+        gateway.catalog(&cache, guild.id).await;
+        assert!(matches!(events.try_recv(), Ok(Event::Catalog(..))));
+    }
+
+    #[tokio::test]
+    async fn ownership_transfers_and_renames_survive_channel_refreshes() {
+        let (gateway, mut events) = gateway();
+        let cache = Cache::default();
+        let mut guild = server();
+        cache_server(&cache, &guild);
+        guild.name = "Renamed".into();
+        guild.owner_id = UserId::new(3);
+        gateway.update_metadata(&cache, guild.clone().into()).await;
+        gateway.catalog(&cache, guild.id).await;
+        for _ in 0..2 {
+            let Event::Catalog(current, _) = events.try_recv().unwrap() else {
+                panic!("missing catalog")
+            };
+            assert_eq!(current.owner, guild.owner_id);
+            assert_eq!(current.name, guild.name);
+        }
     }
 
     #[tokio::test]
