@@ -1,0 +1,294 @@
+mod timeline;
+use std::collections::{BTreeMap, HashMap};
+pub(crate) use timeline::MessageChange;
+pub use timeline::Timeline;
+
+use chrono::{DateTime, Utc};
+pub use serenity::all::{ChannelId, GuildId, MessageId, Permissions, RoleId, UserId};
+
+#[derive(Clone)]
+pub struct User {
+    pub id: UserId,
+    pub name: String,
+    pub handle: String,
+    pub bot: bool,
+}
+
+impl User {
+    pub fn unnamed(id: UserId) -> Self {
+        Self {
+            id,
+            name: id.to_string(),
+            handle: id.to_string(),
+            bot: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Presence {
+    Online,
+    Idle,
+    Busy,
+    #[default]
+    Offline,
+}
+
+impl Presence {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Online => "Online",
+            Self::Idle => "Idle",
+            Self::Busy => "Do not disturb",
+            Self::Offline => "Offline",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Member {
+    pub user: User,
+    pub roles: Vec<RoleId>,
+    pub timeout_until: Option<DateTime<Utc>>,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct Role {
+    pub name: String,
+    pub position: u16,
+    pub hoist: bool,
+    pub permissions: Permissions,
+}
+
+#[derive(Clone, Copy)]
+pub struct Participant {
+    pub channel: ChannelId,
+    pub muted: bool,
+    pub deaf: bool,
+    pub server_mute: bool,
+    pub server_deaf: bool,
+    pub suppressed: bool,
+}
+
+pub struct Guild {
+    pub id: GuildId,
+    pub name: String,
+    pub owner: UserId,
+    pub roles: HashMap<RoleId, Role>,
+    pub members: HashMap<UserId, Member>,
+    pub presence: HashMap<UserId, Presence>,
+    pub voice: HashMap<UserId, Participant>,
+    pub count: u64,
+    pub roster: Vec<MemberRow>,
+}
+
+#[derive(Clone)]
+pub enum MemberRow {
+    Group(String, usize),
+    Person(UserId),
+}
+
+impl Guild {
+    pub fn presence(&self, id: UserId) -> Presence {
+        self.presence.get(&id).copied().unwrap_or_default()
+    }
+
+    /// Materialize the sorted list only on membership, role or presence changes.
+    pub fn index_members(&mut self) {
+        use std::cmp::Reverse;
+        let mut groups = BTreeMap::new();
+        for (id, member) in &self.members {
+            let offline = self.presence(*id) == Presence::Offline;
+            let role = if offline {
+                None
+            } else {
+                member
+                    .roles
+                    .iter()
+                    .filter_map(|id| {
+                        self.roles
+                            .get(id)
+                            .filter(|role| role.hoist)
+                            .map(|role| (role.position, Reverse(*id)))
+                    })
+                    .max()
+            };
+            groups
+                .entry((offline, Reverse(role)))
+                .or_insert_with(Vec::new)
+                .push((member.user.name.to_lowercase(), *id));
+        }
+        self.roster.clear();
+        for ((offline, Reverse(role)), mut people) in groups {
+            let name = role
+                .and_then(|(_, Reverse(id))| self.roles.get(&id))
+                .map(|r| r.name.as_str())
+                .unwrap_or(if offline { "Offline" } else { "Online" });
+            people.sort_unstable();
+            self.roster
+                .push(MemberRow::Group(name.to_uppercase(), people.len()));
+            self.roster
+                .extend(people.into_iter().map(|(_, id)| MemberRow::Person(id)));
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Category,
+    Text,
+    News,
+    Forum,
+    Media,
+    Thread,
+    Voice,
+    Stage,
+    Dm,
+}
+
+impl Kind {
+    pub fn voice(self) -> bool {
+        matches!(self, Self::Voice | Self::Stage)
+    }
+
+    pub fn posts(self) -> bool {
+        matches!(self, Self::Forum | Self::Media)
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Text => "#",
+            Self::News => "!",
+            Self::Voice => "♪",
+            Self::Stage => "◉",
+            Self::Thread => "↳",
+            Self::Forum => "☷",
+            Self::Media => "▧",
+            Self::Dm => "@",
+            Self::Category => "⌄",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Room {
+    pub id: ChannelId,
+    pub guild: Option<GuildId>,
+    pub name: String,
+    pub topic: String,
+    pub kind: Kind,
+    pub position: u16,
+    pub parent: Option<ChannelId>,
+    pub permissions: Permissions,
+    pub recipient: Option<UserId>,
+    /// None for public rooms. For private threads the flag records membership
+    /// separately from the broad access granted by Manage Threads.
+    pub private_membership: Option<bool>,
+    pub archived: bool,
+    pub locked: bool,
+    pub limit: u32,
+}
+
+impl Room {
+    pub fn dm(id: ChannelId, user: &User) -> Self {
+        Self {
+            id,
+            guild: None,
+            name: user.name.clone(),
+            topic: format!("@{}", user.handle),
+            kind: Kind::Dm,
+            position: 0,
+            parent: None,
+            permissions: Permissions::VIEW_CHANNEL
+                | Permissions::SEND_MESSAGES
+                | Permissions::READ_MESSAGE_HISTORY
+                | Permissions::ADD_REACTIONS,
+            recipient: Some(user.id),
+            private_membership: None,
+            archived: false,
+            locked: false,
+            limit: 0,
+        }
+    }
+
+    pub fn inherit(&mut self, parent: &Room) -> bool {
+        if self.kind != Kind::Thread
+            || self.parent != Some(parent.id)
+            || self.guild != parent.guild
+            || !matches!(
+                parent.kind,
+                Kind::Text | Kind::News | Kind::Forum | Kind::Media
+            )
+            || !parent.permissions.view_channel()
+            || (self.private_membership == Some(false) && !parent.permissions.manage_threads())
+        {
+            return false;
+        }
+        self.permissions = parent.permissions;
+        true
+    }
+
+    pub fn chat_access(&self) -> bool {
+        self.permissions.view_channel()
+            && (!self.kind.voice() || self.permissions.connect())
+            && !matches!(self.kind, Kind::Category | Kind::Media | Kind::Forum)
+    }
+
+    pub fn history(&self) -> bool {
+        self.chat_access() && self.permissions.read_message_history()
+    }
+
+    pub fn writable(&self) -> bool {
+        self.chat_access()
+            && if self.kind == Kind::Thread {
+                self.permissions.send_messages_in_threads()
+                    && (!self.locked || self.permissions.manage_threads())
+            } else {
+                self.permissions.send_messages()
+            }
+    }
+
+    pub fn editable(&self) -> bool {
+        self.writable() && !self.archived
+    }
+
+    pub fn can_reply(&self) -> bool {
+        self.writable() && self.history()
+    }
+
+    pub fn can_react(&self, existing: bool) -> bool {
+        self.history() && !self.archived && (existing || self.permissions.add_reactions())
+    }
+
+    pub fn label(&self) -> String {
+        format!("{} {}", self.kind.icon(), self.name)
+    }
+}
+
+#[derive(Clone)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u64,
+    pub mine: bool,
+}
+
+#[derive(Clone)]
+pub struct Message {
+    pub id: MessageId,
+    pub channel: ChannelId,
+    pub author: User,
+    pub time: DateTime<Utc>,
+    pub body: String,
+    pub edited: bool,
+    pub reply: Option<String>,
+    pub attachments: Vec<(String, String)>,
+    pub reactions: Vec<Reaction>,
+}
+
+#[derive(Default, Clone, PartialEq, Eq)]
+pub struct Draft {
+    pub text: String,
+    pub cursor: usize,
+    pub reply: Option<MessageId>,
+    pub edit: Option<MessageId>,
+}

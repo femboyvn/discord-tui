@@ -1,0 +1,18 @@
+
+  ☰  # general │ Team updates and conve…  Search  Members
+────────────────────────────────────────────────────────────
+  (L)  Luca                                          10:24
+       Let's meet in Lounge for a quick sound check first.
+
+   ↳  Luca   Let's meet in Lounge for a quick sound check …
+  (O)  Orbit  APP                                    10:25
+       The room is booked for 15:00 UTC. See you there!
+
+  (N)  Noor                                          10:26
+       Thanks, @Orbit! I'll bring the slides.
+
+
+    Message #general…                                  →
+
+ F2  F5 Muted  F6 Deaf  F7 Leave  Talk off  F9 Audio
+ DEMO   Tab Focus   i Type   Ctrl+K Find F1 Help Ctrl+C Quit

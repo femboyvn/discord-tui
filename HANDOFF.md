@@ -1,54 +1,109 @@
 # Project handoff
 
-**2026-12-19 · Planning complete · Next up is phase 1, Foundation**
+**2026-12-22 · Branch `discord-tui-release` · Live acceptance pending**
 
-The repository contains [README.md](README.md), [PLAN.md](PLAN.md) and
-the five project guides, including this handoff. The Rust application has
-not been initialized. There is no manifest, lockfile, source tree, test
-suite or CI workflow. No launch mode is available yet.
-
-## Start the next session
-
-1. Review [AGENTS.md](AGENTS.md) and check `git status --short`. At this
-   handoff, `PLAN.md` and `.agents/` were already untracked before the
-   guides were created. Preserve them. Include the plan when sharing the
-   guides so their source links resolve.
-2. Set up a Rust toolchain supporting edition 2024 with rustfmt and Clippy.
-   Check `rustc --version` and `cargo --version`.
-3. If the root still has no manifest, initialize the binary in place with
-   `cargo init --bin --edition 2024 --name discord-tui .`. Add foundation
-   dependencies from [TECHSTACK.md](TECHSTACK.md), generate and commit
-   `Cargo.lock` with the manifest.
-4. Build the application loop described in [CODEBASE.md](CODEBASE.md).
-   Start with a minimal terminal frame, input handling, safe quit and
-   restoration on errors. This work needs no Discord credentials.
-5. Run the [Rust checks](CODING_CONVENTION.md#rust-checks). Verify in a
-   terminal that Ctrl+C and a simulated startup error both restore normal
-   input, cursor visibility and the original screen.
+The Rust 2024 client implements the first release in [PLAN.md](PLAN.md).
+Start with [README.md](README.md) and try `cargo run --locked -- --demo`.
+For a machine without native audio libraries use
+`cargo run --locked --no-default-features -- --demo`.
+The demo uses synthetic data and simulated calls. No token is needed.
 
 ## Milestones
 
-All phases are pending. Use sections 10–11 of [PLAN.md](PLAN.md) for the
-full roadmap and release acceptance checklist.
-
-| Phase | Expected outcome |
+| Phase | Implemented |
 | --- | --- |
-| 1 | Rust foundation, event loop and terminal cleanup |
-| 2–3 | Responsive desktop layout, keyboard and mouse interaction, dialogs and credential-free `--demo` |
-| 4–5 | Bot authentication, Gateway, permissions, messaging, threads, forums and remembered DMs |
-| 6–7 | Full member roster, presence, profiles and confirmed moderation |
-| 8–10 | Encrypted voice, local audio, push-to-talk, voice controls and settings |
-| 11 | Acceptance tests, performance review, documentation and cross-platform builds |
+| 1 | CLI, validated preferences, terminal setup, event loop and cleanup |
+| 2–3 | Responsive Ratatui layout, keyboard, mouse, dialogs, demo and screen snapshots |
+| 4–5 | Official bot login, Gateway and REST, messaging, threads, posts, bot-scoped DM index and drafts |
+| 6–7 | Member chunking, presence, profiles, permission checks and default-No moderation confirmations |
+| 8–10 | Songbird with DAVE, CPAL capture and playback, per-user mixing, device controls and guarded push-to-talk |
+| 11 | Roster batching, reconnection and delayed-response checks, builds, [CI](.github/workflows/ci.yml) and guides |
 
-## Verification and limitations
+See [CODEBASE.md](CODEBASE.md) for data flow, [TECHSTACK.md](TECHSTACK.md)
+for dependencies and [Rust checks](CODING_CONVENTION.md#rust-checks) for
+repeatable commands.
 
-- During the documentation pass, `rustc`, `cargo` and `rustup` were absent
-  from PATH. No Rust build or tests were run.
-- The workspace had no `/dev/snd`. Synthetic audio tests can cover the engine
-  once implemented. Reserve live voice checks for a local machine with audio
-  devices and a second Discord participant.
-- Live bot behavior, privileged intents, permissions and voice support remain
-  unverified. Keep credentials out of this handoff.
+## Review fixes
 
-When updating this file, replace stale status, record the checks run and
-their results, and identify the next unfinished step.
+- Gateway recovery now handles disappearing shard runners and repeated
+  Ready events. Server snapshots use current access, owner and name.
+  A new login drops cached private archives. Late archive responses
+  cannot reverse membership loss.
+- History pages reconcile missed edits and deletions within their own
+  range. Live changes survive delayed loads. Moving the cursor during a
+  send no longer leaves a duplicate ready to submit. Eligible live edits
+  and deletes work without a separate history read.
+- A call switch waits for confirmation that the bot left the previous
+  room. The active server and room remain visible while browsing.
+  Keyboard talk needs an observed F8 release. F9 Save retries a missing
+  microphone while preserving playback and keeping transmission off.
+- The Unix terminal reader drains pending input after a resize or a full
+  buffer. Ctrl+C and F8 release no longer need another keystroke to take
+  effect. Startup requests enhanced events without waiting for the
+  terminal to answer a capability query.
+
+## Verification
+
+- Linux with Rust 1.100.1 passed formatting, compiler checks and strict
+  Clippy. Debug and release each passed all 136 Rust tests with voice and
+  all 121 without it. Totals include five loopback REST tests in each
+  build and two synthetic ALSA tests in the voice build. The text-only
+  release has no ALSA or Opus dependency.
+- All four Linux builds passed 16 [terminal checks](tests/terminal.py).
+  An additional 250 runs covered partial startup replies, resizing,
+  quitting, F8 release and keyboards that send only key presses.
+  Another 49 cases checked seven ways to stop transmission after pastes
+  of varying lengths in a simulated call.
+- Two stress runs covered 3,600 inputs and 240 resizes with terminal
+  restoration and unchanged preferences. In 30 demo restart checks,
+  opening a DM and saving settings left the configuration unchanged and
+  created no DM index. Six scenarios passed through
+  `cargo run --locked -- --demo`.
+- Valgrind reported zero errors and zero definitely lost bytes in 15
+  voice tests. It classified 2,468 bytes as possibly lost at exit. The
+  allocation traces led to ALSA configuration, the Rust thread runtime
+  and the shared codec registry.
+- The Windows x86-64 GNU release cross-build with voice passed strict
+  Clippy and linked the client and all 13 test executables. The client
+  imports only system DLLs.
+- Both Apple Silicon configurations passed `cargo check` using Clang and
+  Zig's Darwin headers on Linux. With voice enabled, all targets passed
+  strict Clippy. Linking a macOS executable requires the macOS system
+  libraries.
+- The [screen tests](tests/screens.rs) cover 14 synthetic snapshots in
+  two time zones. Recovery cases include a 20,000-member roster, stale
+  history and send responses, lost permissions, interrupted shards, input
+  release, resize and device failure.
+- The [workflow](.github/workflows/ci.yml) targets Linux, macOS and
+  Windows. It was linted locally. Hosted CI and native execution on macOS
+  and Windows remain unverified.
+
+## Next milestone
+
+Complete [section 11](PLAN.md#11-testing-and-acceptance-criteria) on an
+authorized test server and a desktop with audio devices. The workspace
+has no `/dev/snd`. No live login, messages, moderation or calls were used.
+Keep credentials, message contents, drafts, audio and live payloads out
+of files, logs and fixtures.
+
+1. Sign in as the organization's bot with the [required intents](TECHSTACK.md#discord-integration).
+   Compare the visible channels, private and archived threads, posts,
+   roster and presence against the bot's access. Repeat with reduced
+   permissions and after removing the bot from a private archive.
+2. Check live delivery, editing, replies, reactions, pagination and draft
+   isolation. Restart and verify DM restoration, forgetting and disabled
+   persistence. Only account-scoped ID pairs belong in the index.
+   Exercise live edits and deletes in a channel without history access.
+3. Use designated test targets. Verify cancellation first, then exercise
+   approved actions and verify history preservation on a ban. Change role
+   order and permissions between opening and submitting a confirmation.
+4. With other test participants, check concurrent playback, gains and
+   Stage permissions. Calls start muted. Switch focus away and back before
+   F5. Tap F8 once and release it to enable keyboard talk. Verify F8 and
+   mouse release, focus loss, deafen, moving between chats, leaving and
+   switching calls within and between servers. The GW indicator measures
+   the Gateway heartbeat.
+5. Interrupt the connection and audio devices. Check that transmission
+   stays off until a new unmute, text remains usable without hardware,
+   and terminal settings return on exit. Reconnect the same microphone
+   and use F9 Save to check input recovery while listening.

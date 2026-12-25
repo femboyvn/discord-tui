@@ -1,0 +1,14 @@
+
+  ☰  ☷ showcase                          Search  Members
+────────────────────────────────────────────────────────────
+
+  POSTS — 1
+ › ↳ New website
+
+
+
+
+    Enter   Open post                         a Archives
+
+ F2  F5 Muted  F6 Deaf  F7 Leave  Talk off  F9 Audio
+ DEMO   ↑ ↓ Browse   Ctrl+F Find post    F1 Help Ctrl+C Quit

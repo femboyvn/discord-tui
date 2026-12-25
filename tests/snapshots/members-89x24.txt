@@ -1,0 +1,24 @@
+
+  ☰  # general │ Team updates and conversation                     MEMBERS — 18
+──────────────────────────────────────────────────────────────────
+  (N)  Noor                                                         ADMIN — 1
+       The new welcome screen is in. I left a preview in #showcase› ● Avery Chen
+                                                                    APPS — 1
+  (M)  Mika                                                         ● Orbit APP
+       I can walk everyone through the changes.                     MODERATORS — 1
+                                                                    ◐ Luca
+  (L)  Luca                                                         ONLINE — 7
+       Let's meet in Lounge for a quick sound check first.          ● Aria
+                                                                    ◐ Ellis
+   ↳  Luca   Let's meet in Lounge for a quick sound check first.    ● June
+  (O)  Orbit  APP                                                   ● Mika
+       The room is booked for 15:00 UTC. See you there!             ● Noor
+                                                                    ⊖ Ravi
+  (N)  Noor                                                         ● Sasha
+       Thanks, @Orbit! I'll bring the slides.                       OFFLINE — 8
+                                                                    ○ Caleb
+                                                                    ○ Ira
+    Message #general…                                               ○ Jess
+                                                                    ○ Nina
+ F2  F5 Muted  F6 Deaf  F7 Leave  Talk off  F9 Audio                ○ Owen
+ DEMO   Tab Focus   i Compose   Ctrl+K Switch                         F1 Help Ctrl+C Quit
