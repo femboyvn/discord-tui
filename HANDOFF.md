@@ -1,6 +1,6 @@
 # Project handoff
 
-**2026-12-22 · Branch `discord-tui-release` · Live acceptance pending**
+**2026-12-26 · Live acceptance pending**
 
 The Rust 2024 client implements the first release in [PLAN.md](PLAN.md).
 Start with [README.md](README.md) and try `cargo run --locked -- --demo`.
@@ -17,11 +17,26 @@ The demo uses synthetic data and simulated calls. No token is needed.
 | 4–5 | Official bot login, Gateway and REST, messaging, threads, posts, bot-scoped DM index and drafts |
 | 6–7 | Member chunking, presence, profiles, permission checks and default-No moderation confirmations |
 | 8–10 | Songbird with DAVE, CPAL capture and playback, per-user mixing, device controls and guarded push-to-talk |
-| 11 | Roster batching, reconnection and delayed-response checks, builds, [CI](.github/workflows/ci.yml) and guides |
+| 11 | Roster batching, reconnection and delayed-response checks, [CI and release automation](.github/workflows/ci.yml) and guides |
 
 See [CODEBASE.md](CODEBASE.md) for data flow, [TECHSTACK.md](TECHSTACK.md)
 for dependencies and [Rust checks](CODING_CONVENTION.md#rust-checks) for
 repeatable commands.
+
+## Release automation
+
+- A manual Actions run builds downloadable archives without publishing.
+  Pushing a new matching version tag runs the same checks and publishes
+  the three native binaries, SHA-256 checksums and generated notes.
+  See [publishing instructions](README.md#publish-a-release).
+- The previous [main run](https://github.com/femboyvn/discord-tui/actions/runs/51808346321)
+  passed on Linux, macOS and Windows before packaging was added.
+  The updated workflow passed actionlint with ShellCheck. Local simulations
+  checked both archive formats, checksums, stable and prerelease flags,
+  and rejection of mismatched versions, moved tags and missing archives.
+- For the first [v0.1.0 release](https://github.com/femboyvn/discord-tui/releases/tag/v0.1.0),
+  check the three published downloads against `SHA256SUMS`. Publishing a
+  binary does not establish live Discord or hardware acceptance.
 
 ## Review fixes
 
@@ -74,9 +89,6 @@ repeatable commands.
   two time zones. Recovery cases include a 20,000-member roster, stale
   history and send responses, lost permissions, interrupted shards, input
   release, resize and device failure.
-- The [workflow](.github/workflows/ci.yml) targets Linux, macOS and
-  Windows. It was linted locally. Hosted CI and native execution on macOS
-  and Windows remain unverified.
 
 ## Next milestone
 

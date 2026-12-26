@@ -24,6 +24,22 @@ Ctrl+B and Ctrl+U open navigation and member overlays. At 120 columns the
 four panels have room to expand. See the [desktop](tests/snapshots/desktop-120x34.txt)
 and [compact](tests/snapshots/chat-60x18.txt) text snapshots.
 
+## Download a release
+
+From [GitHub Releases](https://github.com/femboyvn/discord-tui/releases),
+download `SHA256SUMS` and the archive for your CPU and operating system.
+Compare the archive's SHA-256 digest with its entry in `SHA256SUMS` before
+extracting it. Each archive contains the voice-enabled executable.
+
+| Platform | Archive suffix | Check the digest |
+| --- | --- | --- |
+| Linux | `-unknown-linux-gnu.tar.gz` | `sha256sum <archive>` |
+| macOS | `-apple-darwin.tar.gz` | `shasum -a 256 <archive>` |
+| Windows | `-pc-windows-msvc.zip` | `Get-FileHash <archive> -Algorithm SHA256` in PowerShell |
+
+Linux needs the ALSA and Opus runtime libraries. After extraction, run
+`./discord-tui --demo` or `.\discord-tui.exe --demo` in PowerShell.
+
 ## Build with voice
 
 The default build enables Songbird, Opus and CPAL. Install a C/C++ compiler
@@ -148,3 +164,25 @@ See the [codebase map](CODEBASE.md), [Rust checks](CODING_CONVENTION.md#rust-che
 [CI workflow](.github/workflows/ci.yml) and [release handoff](HANDOFF.md).
 The [product plan](PLAN.md) defines the live acceptance checks. Synthetic
 tests cannot establish live server access or two-way audio quality.
+
+## Publish a release
+
+Run **Rust checks and releases** manually in GitHub Actions to test the
+build and download all three archives without publishing. Branch pushes
+and pull requests also run the checks but do not publish.
+
+To publish, commit the intended version in [Cargo.toml](Cargo.toml) and
+the corresponding [Cargo.lock](Cargo.lock) update. After acceptance checks,
+tag the tested commit and push that tag. For version `0.1.0` at HEAD, run
+
+```sh
+git tag -a v0.1.0 -m "discord-tui v0.1.0"
+git push origin refs/tags/v0.1.0
+```
+
+Only a new `v` tag matching the binary's version can publish. After all
+three native jobs pass, the workflow checks that the tag still points to
+the tested commit and creates a GitHub Release with generated notes,
+the archives and `SHA256SUMS`. A version such as `0.2.0-rc.1` uses tag
+`v0.2.0-rc.1` and publishes as a prerelease. The publish job uses the
+repository's built-in GitHub token. No Discord credentials are needed.
