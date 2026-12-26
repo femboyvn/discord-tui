@@ -29,14 +29,23 @@ repeatable commands.
   Pushing a new matching version tag runs the same checks and publishes
   the three native binaries, SHA-256 checksums and generated notes.
   See [publishing instructions](README.md#publish-a-release).
-- The previous [main run](https://github.com/femboyvn/discord-tui/actions/runs/51808346321)
-  passed on Linux, macOS and Windows before packaging was added.
-  The updated workflow passed actionlint with ShellCheck. Local simulations
-  checked both archive formats, checksums, stable and prerelease flags,
-  and rejection of mismatched versions, moved tags and missing archives.
-- For the first [v0.1.0 release](https://github.com/femboyvn/discord-tui/releases/tag/v0.1.0),
-  check the three published downloads against `SHA256SUMS`. Publishing a
-  binary does not establish live Discord or hardware acceptance.
+- [v0.1.0](https://github.com/femboyvn/discord-tui/releases/tag/v0.1.0)
+  was published from `e0421f5`. All three native jobs passed in the
+  [tag run](https://github.com/femboyvn/discord-tui/actions/runs/51982361301).
+  GitHub blocked the publish job before startup due to billing or spending
+  limits. The tested archives were published directly with the GitHub CLI.
+  All three downloads matched the Actions digests and `SHA256SUMS`.
+  The extracted Linux binary passed all 16 terminal checks.
+- [Main at bd4c4c7](https://github.com/femboyvn/discord-tui/actions/runs/51982775551)
+  passed all native jobs and uses the full tag ref for annotated tags.
+  The lookup was verified against `refs/tags/v0.1.0`. Before the next tag,
+  check Actions billing and availability. Automatic publication still
+  needs an end-to-end run.
+- Local verification with Rust 1.101.0 passed formatting, compiler checks,
+  strict Clippy, 136 tests with voice, 121 without voice and the Linux
+  release build. The workflow passed actionlint with ShellCheck. Simulated
+  releases checked both archive formats, stable and prerelease flags, and
+  rejection of mismatched versions, moved tags and missing archives.
 
 ## Review fixes
 
